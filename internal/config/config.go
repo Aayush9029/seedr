@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	DefaultEmail = "aayushpokharel36@gmail.com"
+	DefaultEmail = ""
 )
 
 type Config struct {
