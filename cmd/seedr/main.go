@@ -354,40 +354,74 @@ func dlCmd() *cobra.Command {
 
 func rmCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "rm <type> <id>",
-		Short: "Delete a file, folder, or torrent (type: file|folder|torrent)",
-		Long: `Delete an item from your Seedr account.
+		Use:   "rm <id>",
+		Short: "Delete an item by ID (auto-detects type)",
+		Long: `Delete a file, folder, or torrent from your Seedr account.
+The type is auto-detected by scanning your files.
 
 Examples:
-  seedr rm folder 123
-  seedr rm file 456
-  seedr rm torrent 789`,
-		Args: cobra.ExactArgs(2),
+  seedr rm 1414306318`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, client, err := ensureAuth()
 			if err != nil {
 				return err
 			}
 
-			itemType := args[0]
-			itemID := args[1]
+			itemID := args[0]
+
+			// Auto-detect type by scanning root contents
+			contents, err := client.ListContents("0")
+			if err != nil {
+				return fmt.Errorf("listing files: %w", err)
+			}
+
+			var itemType, itemName string
+
+			for _, f := range contents.Folders {
+				if fmt.Sprintf("%d", f.ID) == itemID {
+					itemType = "folder"
+					itemName = f.Name
+					break
+				}
+			}
+			if itemType == "" {
+				for _, f := range contents.Files {
+					if fmt.Sprintf("%d", f.FolderFileID) == itemID || fmt.Sprintf("%d", f.FileID) == itemID {
+						itemType = "file"
+						itemName = f.Name
+						break
+					}
+				}
+			}
+			if itemType == "" {
+				for _, t := range contents.Torrents {
+					if fmt.Sprintf("%d", t.ID) == itemID {
+						itemType = "torrent"
+						itemName = t.Name
+						break
+					}
+				}
+			}
+
+			if itemType == "" {
+				return fmt.Errorf("no item with id %s found — check 'seedr ls'", itemID)
+			}
 
 			switch itemType {
-			case "file", "f":
+			case "file":
 				err = client.DeleteFile(itemID)
-			case "folder", "dir", "d":
+			case "folder":
 				err = client.DeleteFolder(itemID)
-			case "torrent", "t":
+			case "torrent":
 				err = client.DeleteTorrent(itemID)
-			default:
-				return fmt.Errorf("unknown type %q — use file, folder, or torrent", itemType)
 			}
 
 			if err != nil {
 				return err
 			}
 
-			fmt.Println(ok(fmt.Sprintf("Deleted %s %s", itemType, itemID)))
+			fmt.Println(ok(fmt.Sprintf("Deleted %s: %s", itemType, itemName)))
 			return nil
 		},
 	}
