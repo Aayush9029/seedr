@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ func main() {
 		statusCmd(),
 		archiveCmd(),
 		configCmd(),
+		proxyCmd(),
 	)
 
 	if err := rootCmd.Execute(); err != nil {
@@ -564,4 +566,318 @@ func renderCLIProgress(pct float64, width int) string {
 	}
 	empty := width - filled
 	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", empty) + "]"
+}
+
+func proxyCmd() *cobra.Command {
+	var folderID string
+	var outDir string
+	var clean bool
+
+	cmd := &cobra.Command{
+		Use:   "proxy <magnet_or_url>",
+		Short: "Add torrent, wait for download, then download files locally",
+		Long: `Proxy downloads through Seedr: adds the torrent, polls until the
+server finishes downloading, then streams all files to your machine.
+
+Examples:
+  seedr proxy "magnet:?xt=urn:btih:ABC123"
+  seedr proxy -o ~/Downloads "magnet:?xt=urn:btih:ABC123"
+  seedr proxy --clean "magnet:?xt=urn:btih:ABC123"`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, client, err := ensureAuth()
+			if err != nil {
+				return err
+			}
+
+			input := args[0]
+			title := magnetDisplayName(input)
+
+			// ── Phase 1: Add torrent ──
+			fmt.Printf("\n  ⇡ Adding torrent...\n")
+
+			resp, err := client.AddTorrent(input, folderID)
+			if err != nil {
+				return fmt.Errorf("failed to add torrent: %w", err)
+			}
+			if resp.Error != "" {
+				return fmt.Errorf("%s", resp.Error)
+			}
+
+			if resp.Title != "" {
+				title = resp.Title
+			}
+			fmt.Printf("  ✓ %s\n\n", title)
+
+			// ── Phase 2: Wait for server-side download ──
+			if resp.ProgressURL != "" {
+				fmt.Printf("  ⇣ Seedr is downloading...\n\n")
+				failures := 0
+				start := time.Now()
+
+				for {
+					prog, err := client.GetTorrentProgress(resp.ProgressURL)
+					if err != nil {
+						failures++
+						if failures > 10 {
+							return fmt.Errorf("lost connection to progress tracker")
+						}
+						time.Sleep(2 * time.Second)
+						continue
+					}
+					failures = 0
+
+					if prog.Title != "" && title == magnetDisplayName(input) {
+						title = prog.Title
+					}
+
+					elapsed := time.Since(start).Truncate(time.Second)
+					bar := renderCLIProgress(float64(prog.Progress), 30)
+					rate := seedrapi.FormatSize(prog.Rate) + "/s"
+					fmt.Printf("\r    %s %3d%%  ↓ %-12s S:%-4d %s",
+						bar, prog.Progress, rate, prog.Seeders, elapsed)
+
+					if prog.Progress >= 100 {
+						fmt.Printf("\n\n  ✓ Server download complete\n")
+						break
+					}
+					if prog.Stopped {
+						fmt.Println()
+						if len(prog.Warnings) > 0 {
+							return fmt.Errorf("torrent stopped: %s", strings.Join(prog.Warnings, ", "))
+						}
+						return fmt.Errorf("torrent stopped unexpectedly")
+					}
+
+					time.Sleep(2 * time.Second)
+				}
+			} else {
+				// No progress URL — poll via folder listing
+				fmt.Printf("  ⇣ Seedr is downloading (polling)...\n\n")
+				start := time.Now()
+
+				for {
+					contents, err := client.ListContents("0")
+					if err != nil {
+						time.Sleep(3 * time.Second)
+						continue
+					}
+
+					// Check for active torrents
+					activeTorrent := false
+					for _, t := range contents.Torrents {
+						elapsed := time.Since(start).Truncate(time.Second)
+						bar := renderCLIProgress(t.Progress, 30)
+						rate := seedrapi.FormatSize(t.DownloadRate) + "/s"
+
+						if t.Name != "" {
+							title = t.Name
+						}
+
+						fmt.Printf("\r    %s %3.0f%%  ↓ %-12s S:%-4d %s",
+							bar, t.Progress, rate, t.Seeders, elapsed)
+
+						if t.Progress < 100 {
+							activeTorrent = true
+						}
+						break // only care about the first/our torrent
+					}
+
+					if !activeTorrent && len(contents.Torrents) == 0 {
+						// Check if a new folder appeared (download might be done)
+						if len(contents.Folders) > 0 {
+							fmt.Printf("\n\n  ✓ Server download complete\n")
+							break
+						}
+					}
+
+					if !activeTorrent && len(contents.Torrents) > 0 {
+						fmt.Printf("\n\n  ✓ Server download complete\n")
+						break
+					}
+
+					time.Sleep(3 * time.Second)
+				}
+			}
+
+			// ── Phase 3: Find the downloaded folder ──
+			fmt.Printf("  ⌕ Finding files...\n")
+
+			// Retry a few times — folder may take a moment to appear
+			var contents *seedrapi.FolderContents
+			var targetFolderID int
+			for attempt := 0; attempt < 10; attempt++ {
+				contents, err = client.ListContents("0")
+				if err != nil {
+					return fmt.Errorf("listing files: %w", err)
+				}
+
+				// Find the folder that matches our torrent
+				for _, f := range contents.Folders {
+					if f.Name == title || (resp.Title != "" && f.Name == resp.Title) {
+						targetFolderID = f.ID
+						break
+					}
+				}
+				if targetFolderID != 0 {
+					break
+				}
+
+				// Maybe it hasn't appeared yet
+				time.Sleep(2 * time.Second)
+			}
+
+			if targetFolderID == 0 {
+				// Couldn't find by name — use the most recent folder
+				if len(contents.Folders) > 0 {
+					targetFolderID = contents.Folders[len(contents.Folders)-1].ID
+					fmt.Printf("  ⚠ Could not match folder by name, using: %s\n",
+						contents.Folders[len(contents.Folders)-1].Name)
+				} else {
+					return fmt.Errorf("no folders found after download")
+				}
+			}
+
+			// Get folder contents
+			folderContents, err := client.ListContents(fmt.Sprintf("%d", targetFolderID))
+			if err != nil {
+				return fmt.Errorf("listing folder: %w", err)
+			}
+
+			if len(folderContents.Files) == 0 {
+				return fmt.Errorf("no files found in folder %q", folderContents.Name)
+			}
+
+			// ── Phase 4: Download files locally ──
+			destDir := outDir
+			if destDir == "" {
+				destDir = "."
+			}
+
+			// Create subfolder for multi-file downloads
+			if len(folderContents.Files) > 1 {
+				destDir = filepath.Join(destDir, sanitizeFilename(folderContents.Name))
+				if err := os.MkdirAll(destDir, 0755); err != nil {
+					return fmt.Errorf("creating directory: %w", err)
+				}
+			}
+
+			fmt.Printf("\n  ⇣ Downloading %d file(s) to %s\n\n", len(folderContents.Files), destDir)
+
+			for i, f := range folderContents.Files {
+				// Get download URL
+				fetchResp, err := client.FetchFile(fmt.Sprintf("%d", f.FolderFileID))
+				if err != nil {
+					fmt.Printf("  ✗ %s: %v\n", f.Name, err)
+					continue
+				}
+				if fetchResp.Error != "" {
+					fmt.Printf("  ✗ %s: %s\n", f.Name, fetchResp.Error)
+					continue
+				}
+
+				destPath := filepath.Join(destDir, f.Name)
+				displayName := f.Name
+				runes := []rune(displayName)
+				if len(runes) > 50 {
+					displayName = string(runes[:47]) + "…"
+				}
+
+				fmt.Printf("  [%d/%d] %s (%s)\n",
+					i+1, len(folderContents.Files),
+					displayName,
+					seedrapi.FormatSize(f.Size))
+
+				start := time.Now()
+				lastUpdate := time.Now()
+
+				err = client.DownloadFile(fetchResp.URL, destPath, func(written, total int64) {
+					// Throttle updates to avoid flickering
+					if time.Since(lastUpdate) < 100*time.Millisecond {
+						return
+					}
+					lastUpdate = time.Now()
+
+					elapsed := time.Since(start).Seconds()
+					if elapsed == 0 {
+						elapsed = 0.01
+					}
+					rate := float64(written) / elapsed
+					pct := float64(0)
+					if total > 0 {
+						pct = float64(written) / float64(total) * 100
+					}
+
+					bar := renderCLIProgress(pct, 25)
+					eta := ""
+					if rate > 0 && total > 0 {
+						remaining := float64(total-written) / rate
+						eta = formatDuration(time.Duration(remaining) * time.Second)
+					}
+
+					fmt.Printf("\r    %s %3.0f%%  %s/s  ETA %s   ",
+						bar, pct,
+						seedrapi.FormatSize(int64(rate)),
+						eta)
+				})
+
+				if err != nil {
+					fmt.Printf("\n  ✗ Download failed: %v\n", err)
+					continue
+				}
+
+				elapsed := time.Since(start).Truncate(time.Millisecond)
+				fmt.Printf("\r    ✓ Done in %s%s\n",
+					elapsed,
+					strings.Repeat(" ", 40)) // clear remaining progress text
+			}
+
+			// ── Phase 5: Cleanup ──
+			if clean {
+				fmt.Printf("\n  🧹 Cleaning up from Seedr...\n")
+				if err := client.DeleteFolder(fmt.Sprintf("%d", targetFolderID)); err != nil {
+					fmt.Printf("  ⚠ Cleanup failed: %v\n", err)
+				} else {
+					fmt.Printf("  ✓ Removed from Seedr\n")
+				}
+			}
+
+			fmt.Printf("\n  ✓ All done!\n\n")
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVarP(&folderID, "folder", "f", "-1", "Target folder ID on Seedr")
+	cmd.Flags().StringVarP(&outDir, "output", "o", "", "Output directory (default: current directory)")
+	cmd.Flags().BoolVar(&clean, "clean", false, "Delete from Seedr after downloading")
+	return cmd
+}
+
+func sanitizeFilename(name string) string {
+	replacer := strings.NewReplacer(
+		"/", "_",
+		"\\", "_",
+		":", "_",
+		"*", "_",
+		"?", "_",
+		"\"", "_",
+		"<", "_",
+		">", "_",
+		"|", "_",
+	)
+	return replacer.Replace(name)
+}
+
+func formatDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		m := int(d.Minutes())
+		s := int(d.Seconds()) % 60
+		return fmt.Sprintf("%dm%02ds", m, s)
+	}
+	h := int(d.Hours())
+	m := int(d.Minutes()) % 60
+	return fmt.Sprintf("%dh%02dm", h, m)
 }

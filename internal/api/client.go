@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -227,4 +228,56 @@ func FormatSize(bytes int64) string {
 // IsTokenError checks if an error string indicates an auth problem.
 func IsTokenError(errStr string) bool {
 	return strings.Contains(errStr, "expired_token") || strings.Contains(errStr, "invalid_token")
+}
+
+// ProgressWriter wraps an io.Writer and reports progress.
+type ProgressWriter struct {
+	Writer   io.Writer
+	Total    int64
+	Written  int64
+	OnUpdate func(written, total int64)
+}
+
+func (pw *ProgressWriter) Write(p []byte) (int, error) {
+	n, err := pw.Writer.Write(p)
+	pw.Written += int64(n)
+	if pw.OnUpdate != nil {
+		pw.OnUpdate(pw.Written, pw.Total)
+	}
+	return n, err
+}
+
+// DownloadFile downloads a URL to a local file with progress reporting.
+func (c *Client) DownloadFile(downloadURL, destPath string, onProgress func(written, total int64)) error {
+	dlClient := &http.Client{
+		Timeout: 0, // no timeout for large downloads
+	}
+
+	resp, err := dlClient.Get(downloadURL)
+	if err != nil {
+		return fmt.Errorf("download request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download returned %s", resp.Status)
+	}
+
+	out, err := os.Create(destPath)
+	if err != nil {
+		return fmt.Errorf("creating file: %w", err)
+	}
+	defer out.Close()
+
+	pw := &ProgressWriter{
+		Writer:   out,
+		Total:    resp.ContentLength,
+		OnUpdate: onProgress,
+	}
+
+	if _, err := io.Copy(pw, resp.Body); err != nil {
+		return fmt.Errorf("writing file: %w", err)
+	}
+
+	return nil
 }

@@ -124,32 +124,33 @@ func (c *Client) RenameFolder(folderID string, newName string) error {
 
 // DeleteFile deletes a file by ID.
 func (c *Client) DeleteFile(fileID string) error {
-	form := url.Values{
-		"func":       {"delete"},
-		"delete_arr": {fmt.Sprintf("file_%s", fileID)},
-	}
-	var result DeleteResponse
-	return c.apiPost(form, &result)
+	return c.deleteItem("file", fileID)
 }
 
 // DeleteFolder deletes a folder by ID.
 func (c *Client) DeleteFolder(folderID string) error {
-	form := url.Values{
-		"func":       {"delete"},
-		"delete_arr": {fmt.Sprintf("folder_%s", folderID)},
-	}
-	var result DeleteResponse
-	return c.apiPost(form, &result)
+	return c.deleteItem("folder", folderID)
 }
 
 // DeleteTorrent deletes a torrent by ID.
 func (c *Client) DeleteTorrent(torrentID string) error {
+	return c.deleteItem("torrent", torrentID)
+}
+
+func (c *Client) deleteItem(itemType, itemID string) error {
+	deleteArr := fmt.Sprintf(`[{"type":"%s","id":%s}]`, itemType, itemID)
 	form := url.Values{
 		"func":       {"delete"},
-		"delete_arr": {fmt.Sprintf("torrent_%s", torrentID)},
+		"delete_arr": {deleteArr},
 	}
 	var result DeleteResponse
-	return c.apiPost(form, &result)
+	if err := c.apiPost(form, &result); err != nil {
+		return err
+	}
+	if result.Error != "" {
+		return fmt.Errorf("delete failed: %s", result.Error)
+	}
+	return nil
 }
 
 // DeleteWishlist removes a wishlist item.
