@@ -32,6 +32,10 @@ type browseModel struct {
 	width       int
 	height      int
 	scrollOff   int
+
+	// Search state
+	searchMode  bool
+	searchQuery string
 }
 
 func newBrowseModel() browseModel {
@@ -84,6 +88,7 @@ func (m *browseModel) setContents(contents *api.FolderContents) {
 	if m.currentName == "" {
 		m.currentName = "My Files"
 	}
+	m.searchMode = false
 
 	for _, f := range contents.Folders {
 		m.items = append(m.items, browseItem{
@@ -118,8 +123,36 @@ func (m *browseModel) setContents(contents *api.FolderContents) {
 	m.err = nil
 }
 
+func (m *browseModel) setSearchResults(query string, folders []api.Folder, files []api.File) {
+	m.items = nil
+	m.searchMode = true
+	m.searchQuery = query
+
+	for _, f := range folders {
+		m.items = append(m.items, browseItem{
+			kind: "folder",
+			name: f.Name,
+			size: f.Size,
+			id:   f.ID,
+		})
+	}
+	for _, f := range files {
+		m.items = append(m.items, browseItem{
+			kind:   "file",
+			name:   f.Name,
+			size:   f.Size,
+			id:     f.FileID,
+			fileID: f.FolderFileID,
+		})
+	}
+
+	m.cursor = 0
+	m.scrollOff = 0
+	m.loading = false
+	m.err = nil
+}
+
 func (m *browseModel) visibleHeight() int {
-	// Leave room for header, status bar, help
 	h := m.height - 6
 	if h < 3 {
 		h = 3
@@ -141,12 +174,19 @@ func (m browseModel) view(width int) string {
 	var b strings.Builder
 
 	// Title / breadcrumb
-	path := m.currentName
-	if len(m.folderStack) > 0 {
-		path = ".. / " + path
+	if m.searchMode {
+		header := titleStyle.Render(fmt.Sprintf("  Search: %s", m.searchQuery))
+		b.WriteString(header)
+		b.WriteString("  ")
+		b.WriteString(helpStyle.Render("(⌫ to go back)"))
+	} else {
+		path := m.currentName
+		if len(m.folderStack) > 0 {
+			path = "‹ " + path
+		}
+		header := titleStyle.Render(fmt.Sprintf("  %s", path))
+		b.WriteString(header)
 	}
-	header := titleStyle.Render(fmt.Sprintf("  %s", path))
-	b.WriteString(header)
 	b.WriteString("\n")
 
 	if m.loading {
@@ -160,7 +200,11 @@ func (m browseModel) view(width int) string {
 	}
 
 	if len(m.items) == 0 {
-		b.WriteString(helpStyle.Render("  (empty folder)"))
+		if m.searchMode {
+			b.WriteString(helpStyle.Render("  No results"))
+		} else {
+			b.WriteString(helpStyle.Render("  Empty folder"))
+		}
 		return b.String()
 	}
 
@@ -179,23 +223,23 @@ func (m browseModel) view(width int) string {
 		item := m.items[i]
 		cursor := "  "
 		if i == m.cursor {
-			cursor = "▸ "
+			cursor = cursorStyle.Render("▸ ")
 		}
 
 		var icon, name string
 		switch item.kind {
 		case "folder":
-			icon = " "
+			icon = folderIconStyle.Render(" ")
 			name = folderStyle.Render(item.name)
 		case "file":
-			icon = " "
+			icon = fileIconStyle.Render(" ")
 			name = fileStyle.Render(item.name)
 		case "torrent":
 			if item.progress >= 100 {
-				icon = " "
+				icon = doneIconStyle.Render(" ")
 				name = torrentDoneStyle.Render(item.name)
 			} else {
-				icon = " "
+				icon = activeIconStyle.Render(" ")
 				prog := renderMiniProgress(item.progress, 10)
 				name = torrentActiveStyle.Render(item.name) + " " + prog
 			}
@@ -212,10 +256,9 @@ func (m browseModel) view(width int) string {
 		// Truncate name if needed
 		renderedName := name
 		if lipgloss.Width(renderedName) > nameMaxWidth {
-			// Rough truncation
 			runes := []rune(item.name)
 			if len(runes) > nameMaxWidth-3 {
-				truncated := string(runes[:nameMaxWidth-3]) + "..."
+				truncated := string(runes[:nameMaxWidth-3]) + "…"
 				switch item.kind {
 				case "folder":
 					renderedName = folderStyle.Render(truncated)
@@ -242,7 +285,7 @@ func (m browseModel) view(width int) string {
 	// Scroll indicator
 	if len(m.items) > vh {
 		pct := float64(m.scrollOff) / float64(len(m.items)-vh) * 100
-		indicator := helpStyle.Render(fmt.Sprintf("  [%d/%d — %.0f%%]", m.cursor+1, len(m.items), pct))
+		indicator := helpStyle.Render(fmt.Sprintf("  %d/%d — %.0f%%", m.cursor+1, len(m.items), pct))
 		b.WriteString("\n")
 		b.WriteString(indicator)
 	}
@@ -260,5 +303,5 @@ func renderMiniProgress(pct float64, width int) string {
 	bar := progressFullStyle.Render(strings.Repeat("█", filled)) +
 		progressEmptyStyle.Render(strings.Repeat("░", empty))
 
-	return fmt.Sprintf("[%s] %.0f%%", bar, pct)
+	return fmt.Sprintf("%s %2.0f%%", bar, pct)
 }

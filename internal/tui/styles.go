@@ -3,32 +3,51 @@ package tui
 import "github.com/charmbracelet/lipgloss"
 
 var (
-	// Colors
-	colorBlue    = lipgloss.Color("#5B9BD5")
-	colorCyan    = lipgloss.Color("#4EC9B0")
-	colorGreen   = lipgloss.Color("#6BCB77")
-	colorYellow  = lipgloss.Color("#FFD93D")
-	colorRed     = lipgloss.Color("#FF6B6B")
-	colorWhite   = lipgloss.Color("#E0E0E0")
-	colorDim     = lipgloss.Color("#666666")
-	colorAccent  = lipgloss.Color("#C678DD")
-	colorBg      = lipgloss.Color("#1E1E2E")
-	colorBorder  = lipgloss.Color("#444466")
+	// Colors — Catppuccin Mocha inspired
+	colorBlue    = lipgloss.Color("#89B4FA")
+	colorCyan    = lipgloss.Color("#94E2D5")
+	colorGreen   = lipgloss.Color("#A6E3A1")
+	colorYellow  = lipgloss.Color("#F9E2AF")
+	colorRed     = lipgloss.Color("#F38BA8")
+	colorPeach   = lipgloss.Color("#FAB387")
+	colorWhite   = lipgloss.Color("#CDD6F4")
+	colorDim     = lipgloss.Color("#6C7086")
+	colorAccent  = lipgloss.Color("#CBA6F7")
+	colorBorder  = lipgloss.Color("#45475A")
+	colorSurface = lipgloss.Color("#313244")
+
+	// Cursor
+	cursorStyle = lipgloss.NewStyle().
+			Foreground(colorAccent).
+			Bold(true)
 
 	// Tab styles
 	activeTab = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(colorAccent).
-			Padding(0, 2)
+			Padding(0, 1)
 
 	inactiveTab = lipgloss.NewStyle().
 			Foreground(colorDim).
-			Padding(0, 2)
+			Padding(0, 1)
 
 	tabBar = lipgloss.NewStyle().
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderBottom(true).
 		BorderForeground(colorBorder)
+
+	// Icon styles
+	folderIconStyle = lipgloss.NewStyle().
+			Foreground(colorCyan)
+
+	fileIconStyle = lipgloss.NewStyle().
+			Foreground(colorWhite)
+
+	activeIconStyle = lipgloss.NewStyle().
+			Foreground(colorYellow)
+
+	doneIconStyle = lipgloss.NewStyle().
+			Foreground(colorGreen)
 
 	// Item styles
 	folderStyle = lipgloss.NewStyle().
@@ -50,8 +69,7 @@ var (
 			Align(lipgloss.Right)
 
 	selectedStyle = lipgloss.NewStyle().
-			Background(lipgloss.Color("#333355")).
-			Bold(true)
+			Background(colorSurface)
 
 	// Status bar
 	statusBarStyle = lipgloss.NewStyle().
@@ -60,6 +78,13 @@ var (
 
 	storageStyle = lipgloss.NewStyle().
 			Foreground(colorBlue)
+
+	messageStyle = lipgloss.NewStyle().
+			Foreground(colorPeach)
+
+	confirmStyle = lipgloss.NewStyle().
+			Foreground(colorRed).
+			Bold(true)
 
 	// Panel
 	panelStyle = lipgloss.NewStyle().
@@ -71,9 +96,6 @@ var (
 	errorStyle = lipgloss.NewStyle().
 			Foreground(colorRed).
 			Bold(true)
-
-	successStyle = lipgloss.NewStyle().
-			Foreground(colorGreen)
 
 	helpStyle = lipgloss.NewStyle().
 			Foreground(colorDim)

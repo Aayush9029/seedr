@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	seedrapi "github.com/Aayush9029/seedr/internal/api"
 	"github.com/Aayush9029/seedr/internal/config"
@@ -13,7 +15,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 func main() {
 	rootCmd := &cobra.Command{
@@ -41,7 +43,6 @@ func main() {
 }
 
 // ensureAuth loads config and ensures we have a valid token.
-// If no token, prompts for login interactively.
 func ensureAuth() (*config.Config, *seedrapi.Client, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -136,7 +137,7 @@ func loginCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Println("Login successful! Token saved to", config.Path())
+			fmt.Println("✓ Logged in. Token saved to", config.Path())
 			return nil
 		},
 	}
@@ -167,35 +168,64 @@ func lsCmd() *cobra.Command {
 				return err
 			}
 
-			if contents.Name != "" {
-				fmt.Printf("📂 %s\n\n", contents.Name)
-			} else {
-				fmt.Println("📂 My Files\n")
+			name := contents.Name
+			if name == "" {
+				name = "My Files"
 			}
+			fmt.Printf("  %s\n\n", name)
+
+			empty := true
 
 			for _, f := range contents.Folders {
-				fmt.Printf("  📁 %-40s %10s  id:%d\n", f.Name, seedrapi.FormatSize(f.Size), f.ID)
+				empty = false
+				fmt.Printf("    %-60s  %10s  id:%d\n",
+					f.Name,
+					seedrapi.FormatSize(f.Size),
+					f.ID)
 			}
 			for _, f := range contents.Files {
-				icon := "📄"
+				empty = false
+				icon := "  "
 				if f.PlayVideo {
-					icon = "🎬"
+					icon = "  "
 				} else if f.PlayAudio {
-					icon = "🎵"
+					icon = "  "
 				}
-				fmt.Printf("  %s %-40s %10s  id:%d  fid:%d\n", icon, f.Name, seedrapi.FormatSize(f.Size), f.FileID, f.FolderFileID)
+				fmt.Printf("  %s %-58s  %10s  id:%d\n",
+					icon,
+					f.Name,
+					seedrapi.FormatSize(f.Size),
+					f.FolderFileID)
 			}
 			for _, t := range contents.Torrents {
-				status := "⏳"
+				empty = false
 				if t.Progress >= 100 {
-					status = "✅"
+					fmt.Printf("  ✓ %-58s  %10s  id:%d\n",
+						t.Name,
+						seedrapi.FormatSize(t.Size),
+						t.ID)
+				} else {
+					bar := renderCLIProgress(t.Progress, 15)
+					fmt.Printf("    %-58s  %s %3.0f%%  id:%d\n",
+						t.Name,
+						bar,
+						t.Progress,
+						t.ID)
 				}
-				fmt.Printf("  %s %-40s %10s  %.0f%%  id:%d\n", status, t.Name, seedrapi.FormatSize(t.Size), t.Progress, t.ID)
 			}
 
-			fmt.Printf("\nStorage: %s / %s\n",
+			if empty {
+				fmt.Println("  (empty)")
+			}
+
+			pct := float64(0)
+			if contents.SpaceMax > 0 {
+				pct = float64(contents.SpaceUsed) / float64(contents.SpaceMax) * 100
+			}
+			fmt.Printf("\n  Storage: %s / %s (%.0f%%)\n",
 				seedrapi.FormatSize(contents.SpaceUsed),
-				seedrapi.FormatSize(contents.SpaceMax))
+				seedrapi.FormatSize(contents.SpaceMax),
+				pct)
 
 			return nil
 		},
@@ -204,6 +234,7 @@ func lsCmd() *cobra.Command {
 
 func addCmd() *cobra.Command {
 	var folderID string
+	var watch bool
 
 	cmd := &cobra.Command{
 		Use:   "add <magnet_or_url>",
@@ -215,24 +246,82 @@ func addCmd() *cobra.Command {
 				return err
 			}
 
-			resp, err := client.AddTorrent(args[0], folderID)
+			input := args[0]
+			resp, err := client.AddTorrent(input, folderID)
 			if err != nil {
-				return err
+				return fmt.Errorf("failed to add torrent: %w", err)
 			}
 			if resp.Error != "" {
-				return fmt.Errorf("add torrent failed: %s", resp.Error)
+				return fmt.Errorf("%s", resp.Error)
 			}
 
-			fmt.Printf("Added: %s\n", resp.Title)
-			fmt.Printf("Torrent ID: %d\n", resp.UserTorrent)
-			if resp.ProgressURL != "" {
-				fmt.Printf("Progress URL: %s\n", resp.ProgressURL)
+			title := resp.Title
+			if title == "" {
+				title = magnetDisplayName(input)
 			}
+
+			fmt.Printf("✓ Added: %s\n", title)
+
+			if !watch {
+				if resp.ProgressURL != "" {
+					fmt.Println("  Use -w to watch download progress")
+				}
+				return nil
+			}
+
+			if resp.ProgressURL == "" {
+				fmt.Println("  No progress URL available")
+				return nil
+			}
+
+			// Poll progress until complete
+			fmt.Println()
+			failures := 0
+			for {
+				prog, err := client.GetTorrentProgress(resp.ProgressURL)
+				if err != nil {
+					failures++
+					if failures > 5 {
+						return fmt.Errorf("lost connection to progress tracker")
+					}
+					time.Sleep(2 * time.Second)
+					continue
+				}
+				failures = 0
+
+				// Use title from progress if we didn't have one
+				if prog.Title != "" && title == magnetDisplayName(input) {
+					title = prog.Title
+					fmt.Printf("\r  %s\n", title)
+				}
+
+				bar := renderCLIProgress(float64(prog.Progress), 30)
+				rate := seedrapi.FormatSize(prog.Rate) + "/s"
+				fmt.Printf("\r  %s %3d%%  ↓ %-12s S:%d",
+					bar, prog.Progress, rate, prog.Seeders)
+
+				if prog.Progress >= 100 {
+					fmt.Printf("\n\n✓ Download complete!\n")
+					break
+				}
+				if prog.Stopped {
+					fmt.Printf("\n\n⚠ Torrent stopped")
+					if len(prog.Warnings) > 0 {
+						fmt.Printf(": %s", strings.Join(prog.Warnings, ", "))
+					}
+					fmt.Println()
+					break
+				}
+
+				time.Sleep(2 * time.Second)
+			}
+
 			return nil
 		},
 	}
 
 	cmd.Flags().StringVarP(&folderID, "folder", "f", "-1", "Target folder ID")
+	cmd.Flags().BoolVarP(&watch, "watch", "w", false, "Watch download progress")
 	return cmd
 }
 
@@ -255,6 +344,9 @@ func dlCmd() *cobra.Command {
 				return fmt.Errorf("fetch failed: %s", resp.Error)
 			}
 
+			if resp.Name != "" {
+				fmt.Printf("  %s (%s)\n", resp.Name, seedrapi.FormatSize(resp.Size))
+			}
 			fmt.Println(resp.URL)
 			return nil
 		},
@@ -265,7 +357,13 @@ func rmCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "rm <type> <id>",
 		Short: "Delete a file, folder, or torrent (type: file|folder|torrent)",
-		Args:  cobra.ExactArgs(2),
+		Long: `Delete an item from your Seedr account.
+
+Examples:
+  seedr rm folder 123
+  seedr rm file 456
+  seedr rm torrent 789`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, client, err := ensureAuth()
 			if err != nil {
@@ -276,21 +374,21 @@ func rmCmd() *cobra.Command {
 			itemID := args[1]
 
 			switch itemType {
-			case "file":
+			case "file", "f":
 				err = client.DeleteFile(itemID)
-			case "folder":
+			case "folder", "dir", "d":
 				err = client.DeleteFolder(itemID)
-			case "torrent":
+			case "torrent", "t":
 				err = client.DeleteTorrent(itemID)
 			default:
-				return fmt.Errorf("unknown type %q (use file, folder, or torrent)", itemType)
+				return fmt.Errorf("unknown type %q — use file, folder, or torrent", itemType)
 			}
 
 			if err != nil {
 				return err
 			}
 
-			fmt.Printf("Deleted %s %s\n", itemType, itemID)
+			fmt.Printf("✓ Deleted %s %s\n", itemType, itemID)
 			return nil
 		},
 	}
@@ -317,15 +415,19 @@ func searchCmd() *cobra.Command {
 			}
 
 			if len(resp.Folders) == 0 && len(resp.Files) == 0 {
-				fmt.Println("No results found.")
+				fmt.Printf("  No results for %q\n", query)
 				return nil
 			}
 
+			fmt.Printf("  Results for %q:\n\n", query)
+
 			for _, f := range resp.Folders {
-				fmt.Printf("  📁 %-40s %10s  id:%d\n", f.Name, seedrapi.FormatSize(f.Size), f.ID)
+				fmt.Printf("    %-50s  %10s  id:%d\n",
+					f.Name, seedrapi.FormatSize(f.Size), f.ID)
 			}
 			for _, f := range resp.Files {
-				fmt.Printf("  📄 %-40s %10s  id:%d  fid:%d\n", f.Name, seedrapi.FormatSize(f.Size), f.FileID, f.FolderFileID)
+				fmt.Printf("    %-50s  %10s  id:%d\n",
+					f.Name, seedrapi.FormatSize(f.Size), f.FolderFileID)
 			}
 			return nil
 		},
@@ -352,21 +454,28 @@ func statusCmd() *cobra.Command {
 				return fmt.Errorf("getting storage info: %w", err)
 			}
 
-			premiumStr := "Free"
+			plan := "Free"
 			if mb.IsPremium != 0 {
-				premiumStr = "Premium"
+				plan = "Premium"
 			}
 			if settings.Account.PackageName != "" {
-				premiumStr = settings.Account.PackageName
+				plan = settings.Account.PackageName
 			}
 
-			fmt.Printf("Account:   %s (%s)\n", settings.Account.Username, settings.Account.Email)
-			fmt.Printf("Plan:      %s\n", premiumStr)
-			fmt.Printf("Storage:   %s / %s (%.1f%%)\n",
+			pct := float64(0)
+			if mb.SpaceMax > 0 {
+				pct = float64(mb.SpaceUsed) / float64(mb.SpaceMax) * 100
+			}
+			bar := renderCLIProgress(pct, 20)
+
+			fmt.Printf("  Account:   %s (%s)\n", settings.Account.Username, settings.Account.Email)
+			fmt.Printf("  Plan:      %s\n", plan)
+			fmt.Printf("  Storage:   %s %s / %s (%.0f%%)\n",
+				bar,
 				seedrapi.FormatSize(mb.SpaceUsed),
 				seedrapi.FormatSize(mb.SpaceMax),
-				float64(mb.SpaceUsed)/float64(mb.SpaceMax)*100)
-			fmt.Printf("Bandwidth: %s / %s\n",
+				pct)
+			fmt.Printf("  Bandwidth: %s / %s\n",
 				seedrapi.FormatSize(mb.BandwidthUsed),
 				seedrapi.FormatSize(mb.BandwidthMax))
 
@@ -394,11 +503,10 @@ func archiveCmd() *cobra.Command {
 				return fmt.Errorf("archive failed: %s", resp.Error)
 			}
 
-			fmt.Printf("Archive created!\n")
+			fmt.Println("✓ Archive created")
 			if resp.URL != "" {
-				fmt.Printf("URL: %s\n", resp.URL)
+				fmt.Println(resp.URL)
 			}
-			fmt.Printf("Archive ID: %d\n", resp.ArchiveID)
 			return nil
 		},
 	}
@@ -407,23 +515,53 @@ func archiveCmd() *cobra.Command {
 func configCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "config",
-		Short: "Show config file location",
+		Short: "Show config file location and auth state",
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Printf("Config directory: %s\n", config.Dir())
-			fmt.Printf("Config file:      %s\n", config.Path())
-
 			cfg, err := config.Load()
 			if err != nil {
-				fmt.Printf("Status: error loading config (%v)\n", err)
+				fmt.Printf("  Error: %v\n", err)
 				return
 			}
 
-			fmt.Printf("Email:            %s\n", cfg.Email)
+			fmt.Printf("  Config: %s\n", config.Path())
+			fmt.Printf("  Email:  %s\n", cfg.Email)
 			if cfg.HasToken() {
-				fmt.Printf("Auth:             logged in (token present)\n")
+				fmt.Println("  Auth:   ✓ logged in")
 			} else {
-				fmt.Printf("Auth:             not logged in\n")
+				fmt.Println("  Auth:   ✗ not logged in")
 			}
 		},
 	}
+}
+
+// magnetDisplayName extracts a human-readable name from a magnet URI.
+func magnetDisplayName(magnet string) string {
+	u, err := url.Parse(magnet)
+	if err != nil {
+		return "unknown torrent"
+	}
+
+	if dn := u.Query().Get("dn"); dn != "" {
+		return strings.ReplaceAll(dn, "+", " ")
+	}
+
+	xt := u.Query().Get("xt")
+	if strings.HasPrefix(xt, "urn:btih:") {
+		hash := strings.TrimPrefix(xt, "urn:btih:")
+		if len(hash) > 16 {
+			return hash[:16] + "…"
+		}
+		return hash
+	}
+
+	return "unknown torrent"
+}
+
+func renderCLIProgress(pct float64, width int) string {
+	filled := int(pct / 100 * float64(width))
+	if filled > width {
+		filled = width
+	}
+	empty := width - filled
+	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", empty) + "]"
 }

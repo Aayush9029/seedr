@@ -7,7 +7,6 @@ import (
 
 	"github.com/Aayush9029/seedr/internal/api"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // torrentsModel shows active torrents with progress.
@@ -65,7 +64,7 @@ func (m *torrentsModel) setTorrents(torrents []api.Torrent) {
 func (m torrentsModel) view(width int) string {
 	var b strings.Builder
 
-	header := titleStyle.Render("  Active Torrents")
+	header := titleStyle.Render("  Torrents")
 	b.WriteString(header)
 	b.WriteString("\n")
 
@@ -80,7 +79,9 @@ func (m torrentsModel) view(width int) string {
 	}
 
 	if len(m.torrents) == 0 {
-		b.WriteString(helpStyle.Render("  No active torrents"))
+		b.WriteString(helpStyle.Render("  No torrents"))
+		b.WriteString("\n\n")
+		b.WriteString(helpStyle.Render("  Press a to add a magnet link"))
 		return b.String()
 	}
 
@@ -93,14 +94,7 @@ func (m torrentsModel) view(width int) string {
 	for i, t := range m.torrents {
 		cursor := "  "
 		if i == m.cursor {
-			cursor = "▸ "
-		}
-
-		var style lipgloss.Style
-		if t.Progress >= 100 {
-			style = torrentDoneStyle
-		} else {
-			style = torrentActiveStyle
+			cursor = cursorStyle.Render("▸ ")
 		}
 
 		name := t.Name
@@ -110,23 +104,28 @@ func (m torrentsModel) view(width int) string {
 		}
 		runes := []rune(name)
 		if len(runes) > maxNameWidth {
-			name = string(runes[:maxNameWidth-3]) + "..."
+			name = string(runes[:maxNameWidth-1]) + "…"
 		}
 
-		progress := renderMiniProgress(t.Progress, progressWidth)
-		size := api.FormatSize(t.Size)
-
-		var stats string
-		if t.Progress < 100 {
-			dl := api.FormatSize(t.DownloadRate) + "/s"
-			stats = fmt.Sprintf(" ↓%s  S:%d L:%d", dl, t.Seeders, t.Leechers)
+		var line string
+		if t.Progress >= 100 {
+			line = fmt.Sprintf("%s%s %s\n    %s  %s",
+				cursor,
+				doneIconStyle.Render(" "),
+				torrentDoneStyle.Render(name),
+				renderMiniProgress(t.Progress, progressWidth),
+				sizeStyle.Render(api.FormatSize(t.Size)))
 		} else {
-			stats = " ✓ Complete"
+			dl := api.FormatSize(t.DownloadRate) + "/s"
+			stats := helpStyle.Render(fmt.Sprintf("↓ %s  S:%d L:%d", dl, t.Seeders, t.Leechers))
+			line = fmt.Sprintf("%s%s %s\n    %s  %s  %s",
+				cursor,
+				activeIconStyle.Render(" "),
+				torrentActiveStyle.Render(name),
+				renderMiniProgress(t.Progress, progressWidth),
+				sizeStyle.Render(api.FormatSize(t.Size)),
+				stats)
 		}
-
-		line := fmt.Sprintf("%s%s\n    %s  %s%s",
-			cursor, style.Render(name),
-			progress, sizeStyle.Render(size), helpStyle.Render(stats))
 
 		if i == m.cursor {
 			line = selectedStyle.Render(line)

@@ -34,12 +34,15 @@ type Model struct {
 	activeTab tab
 	input     textinput.Model
 	inputMode inputMode
-	message   string // ephemeral status message
+	message   string
 	spaceUsed int64
 	spaceMax  int64
 	width     int
 	height    int
 	quitting  bool
+
+	// For delete confirmation
+	pendingDelete *browseItem
 }
 
 // NewModel creates the initial TUI model.
@@ -91,11 +94,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case searchResultsMsg:
+		if msg.err != nil {
+			m.message = fmt.Sprintf("Search failed: %v", msg.err)
+		} else {
+			m.browse.setSearchResults(msg.query, msg.folders, msg.files)
+			m.message = fmt.Sprintf("Found %d results", len(msg.folders)+len(msg.files))
+		}
+		return m, nil
+
 	case browseDeletedMsg:
 		if msg.err != nil {
 			m.message = fmt.Sprintf("Delete failed: %v", msg.err)
 		} else {
-			m.message = "Deleted successfully"
+			m.message = "✓ Deleted"
 		}
 		return m, loadFolder(m.client, m.browse.currentID)
 
@@ -119,7 +131,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.message = fmt.Sprintf("Fetch failed: %v", msg.err)
 		} else {
-			m.message = fmt.Sprintf("URL: %s", msg.url)
+			m.message = msg.url
 		}
 		return m, nil
 
@@ -127,7 +139,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.message = fmt.Sprintf("Add failed: %v", msg.err)
 		} else {
-			m.message = fmt.Sprintf("Added: %s", msg.title)
+			title := msg.title
+			if title == "" {
+				title = "torrent"
+			}
+			m.message = fmt.Sprintf("✓ Added: %s", title)
 		}
 		return m, tea.Batch(
 			loadFolder(m.client, m.browse.currentID),
@@ -146,6 +162,13 @@ type fetchURLMsg struct {
 type addTorrentMsg struct {
 	title string
 	err   error
+}
+
+type searchResultsMsg struct {
+	query   string
+	folders []api.Folder
+	files   []api.File
+	err     error
 }
 
 func fetchFileURL(client *api.Client, folderFileID string) tea.Cmd {
@@ -171,6 +194,23 @@ func addTorrent(client *api.Client, magnet string) tea.Cmd {
 			return addTorrentMsg{err: fmt.Errorf("%s", resp.Error)}
 		}
 		return addTorrentMsg{title: resp.Title}
+	}
+}
+
+func searchFiles(client *api.Client, query string) tea.Cmd {
+	return func() tea.Msg {
+		resp, err := client.SearchFiles(query)
+		if err != nil {
+			return searchResultsMsg{err: err}
+		}
+		if resp.Error != "" {
+			return searchResultsMsg{err: fmt.Errorf("%s", resp.Error)}
+		}
+		return searchResultsMsg{
+			query:   query,
+			folders: resp.Folders,
+			files:   resp.Files,
+		}
 	}
 }
 
@@ -201,9 +241,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.input.Focus()
 		return m, textinput.Blink
 
-	case "m":
+	case "m", "a":
 		m.inputMode = inputMagnet
-		m.input.Placeholder = "Paste magnet link or torrent URL..."
+		m.input.Placeholder = "Paste magnet link or URL..."
 		m.input.SetValue("")
 		m.input.Focus()
 		return m, textinput.Blink
@@ -220,10 +260,13 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.inputMode = inputNone
 		m.input.Blur()
+		m.pendingDelete = nil
 		return m, nil
 
 	case "enter":
 		value := m.input.Value()
+		// Save the mode BEFORE resetting it
+		mode := m.inputMode
 		m.inputMode = inputNone
 		m.input.Blur()
 
@@ -231,27 +274,46 @@ func (m Model) handleInputKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		switch m.inputMode {
+		switch mode {
 		case inputSearch:
-			// Handled below since inputMode was already reset
+			m.message = "Searching..."
+			return m, searchFiles(m.client, value)
 		case inputMagnet:
-			// Handled below
+			m.message = "Adding torrent..."
+			return m, addTorrent(m.client, value)
 		}
+		return m, nil
 
-		// Check what mode we were in (we already reset it, so check placeholder)
-		if m.input.Placeholder == "Search files..." {
-			m.message = fmt.Sprintf("Searching: %s", value)
-			return m, nil // TODO: integrate search results into browse view
+	case "y", "Y":
+		if m.inputMode == inputConfirmDelete && m.pendingDelete != nil {
+			item := *m.pendingDelete
+			m.pendingDelete = nil
+			m.inputMode = inputNone
+			m.input.Blur()
+			m.message = fmt.Sprintf("Deleting %s...", item.name)
+			return m, deleteItem(m.client, item)
 		}
-		// Must be magnet
-		m.message = fmt.Sprintf("Adding torrent...")
-		return m, addTorrent(m.client, value)
+		// Fall through to text input update
+
+	case "n", "N":
+		if m.inputMode == inputConfirmDelete {
+			m.pendingDelete = nil
+			m.inputMode = inputNone
+			m.input.Blur()
+			m.message = ""
+			return m, nil
+		}
+		// Fall through to text input update
 	}
 
-	// Update text input
-	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	// Update text input for search/magnet modes
+	if m.inputMode != inputConfirmDelete {
+		var cmd tea.Cmd
+		m.input, cmd = m.input.Update(msg)
+		return m, cmd
+	}
+
+	return m, nil
 }
 
 func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -277,12 +339,20 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.browse.folderStack = append(m.browse.folderStack, m.browse.currentID)
 				m.browse.currentID = fmt.Sprintf("%d", item.id)
 				m.browse.loading = true
+				m.browse.searchMode = false
 				return m, loadFolder(m.client, m.browse.currentID)
 			}
 		}
 		return m, nil
 
 	case "backspace", "left", "h":
+		// If in search mode, exit search first
+		if m.browse.searchMode {
+			m.browse.searchMode = false
+			m.browse.loading = true
+			m.message = ""
+			return m, loadFolder(m.client, m.browse.currentID)
+		}
 		if len(m.browse.folderStack) > 0 {
 			n := len(m.browse.folderStack)
 			m.browse.currentID = m.browse.folderStack[n-1]
@@ -296,7 +366,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.browse.cursor >= 0 && m.browse.cursor < len(m.browse.items) {
 			item := m.browse.items[m.browse.cursor]
 			if item.kind == "file" {
-				m.message = "Fetching download URL..."
+				m.message = "Fetching URL..."
 				return m, fetchFileURL(m.client, fmt.Sprintf("%d", item.fileID))
 			}
 		}
@@ -305,20 +375,16 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "x":
 		if m.browse.cursor >= 0 && m.browse.cursor < len(m.browse.items) {
 			item := m.browse.items[m.browse.cursor]
-			m.message = fmt.Sprintf("Deleting %s...", item.name)
-			return m, deleteItem(m.client, item)
+			m.pendingDelete = &item
+			m.inputMode = inputConfirmDelete
+			m.message = fmt.Sprintf("Delete %q? (y/n)", truncateName(item.name, 40))
+			return m, nil
 		}
 		return m, nil
 
-	case "a":
-		m.inputMode = inputMagnet
-		m.input.Placeholder = "Paste magnet link or torrent URL..."
-		m.input.SetValue("")
-		m.input.Focus()
-		return m, textinput.Blink
-
 	case "r":
 		m.browse.loading = true
+		m.browse.searchMode = false
 		return m, loadFolder(m.client, m.browse.currentID)
 
 	case "g":
@@ -354,11 +420,14 @@ func (m Model) handleTorrentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "x":
 		if m.torrents.cursor >= 0 && m.torrents.cursor < len(m.torrents.torrents) {
 			t := m.torrents.torrents[m.torrents.cursor]
-			m.message = fmt.Sprintf("Deleting torrent %s...", t.Name)
-			return m, func() tea.Msg {
-				err := m.client.DeleteTorrent(fmt.Sprintf("%d", t.ID))
-				return browseDeletedMsg{err: err}
+			m.pendingDelete = &browseItem{
+				kind: "torrent",
+				name: t.Name,
+				id:   t.ID,
 			}
+			m.inputMode = inputConfirmDelete
+			m.message = fmt.Sprintf("Delete %q? (y/n)", truncateName(t.Name, 40))
+			return m, nil
 		}
 		return m, nil
 
@@ -366,15 +435,23 @@ func (m Model) handleTorrentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.torrents.loading = true
 		return m, loadTorrents(m.client)
 
-	case "a":
+	case "a", "m":
 		m.inputMode = inputMagnet
-		m.input.Placeholder = "Paste magnet link or torrent URL..."
+		m.input.Placeholder = "Paste magnet link or URL..."
 		m.input.SetValue("")
 		m.input.Focus()
 		return m, textinput.Blink
 	}
 
 	return m, nil
+}
+
+func truncateName(name string, maxLen int) string {
+	runes := []rune(name)
+	if len(runes) <= maxLen {
+		return name
+	}
+	return string(runes[:maxLen-1]) + "…"
 }
 
 func (m Model) View() string {
@@ -398,7 +475,7 @@ func (m Model) View() string {
 		browseLabel = inactiveTab.Render("○ " + browseLabel)
 		torrentsLabel = activeTab.Render("● " + torrentsLabel)
 	}
-	tabs := tabBar.Width(m.width).Render(browseLabel + torrentsLabel)
+	tabs := tabBar.Width(m.width).Render(browseLabel + "  " + torrentsLabel)
 	sections = append(sections, tabs)
 
 	// Main content
@@ -424,37 +501,45 @@ func (m Model) View() string {
 		Render(content)
 	sections = append(sections, panel)
 
-	// Status bar
-	var statusParts []string
+	// Bottom bar
+	var leftParts []string
 
+	// Storage
 	if m.spaceMax > 0 {
 		pct := float64(m.spaceUsed) / float64(m.spaceMax) * 100
-		storage := fmt.Sprintf("Storage: %s / %s (%.0f%%)",
+		storage := fmt.Sprintf("%s / %s (%.0f%%)",
 			api.FormatSize(m.spaceUsed),
 			api.FormatSize(m.spaceMax),
 			pct)
-		statusParts = append(statusParts, storageStyle.Render(storage))
+		leftParts = append(leftParts, storageStyle.Render(storage))
 	}
 
-	if m.message != "" {
-		statusParts = append(statusParts, m.message)
-	}
-
-	// Input field
-	if m.inputMode != inputNone {
+	// Input field or message
+	if m.inputMode == inputConfirmDelete {
+		leftParts = append(leftParts, confirmStyle.Render(m.message))
+	} else if m.inputMode != inputNone {
 		prompt := ""
 		switch m.inputMode {
 		case inputSearch:
-			prompt = "Search: "
+			prompt = " "
 		case inputMagnet:
-			prompt = "Magnet: "
+			prompt = " "
 		}
 		inputView := inputPromptStyle.Render(prompt) + m.input.View()
-		statusParts = append(statusParts, inputView)
+		leftParts = append(leftParts, inputView)
+	} else if m.message != "" {
+		leftParts = append(leftParts, messageStyle.Render(m.message))
 	}
 
-	statusLeft := strings.Join(statusParts, "  ")
-	help := helpStyle.Render("↑↓/jk:nav  ⏎:open  ⌫:back  d:download  x:delete  a/m:add  /:search  tab:switch  q:quit")
+	statusLeft := strings.Join(leftParts, "  ")
+
+	var helpKeys string
+	if m.browse.searchMode && m.activeTab == tabBrowse {
+		helpKeys = "⌫:back  ⏎:open  d:dl  q:quit"
+	} else {
+		helpKeys = "↑↓:nav  ⏎:open  ⌫:back  d:dl  x:del  a:add  /:search  ⇥:tab  q:quit"
+	}
+	help := helpStyle.Render(helpKeys)
 
 	status := lipgloss.JoinHorizontal(lipgloss.Top,
 		statusBarStyle.Width(m.width/2).Render(statusLeft),
