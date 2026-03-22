@@ -113,7 +113,7 @@ func (m torrentsModel) view(width int) string {
 				cursor,
 				doneIconStyle.Render(" "),
 				torrentDoneStyle.Render(name),
-				renderMiniProgress(t.Progress, progressWidth),
+				renderMiniProgress(float64(t.Progress), progressWidth),
 				sizeStyle.Render(api.FormatSize(t.Size)))
 		} else {
 			dl := api.FormatSize(t.DownloadRate) + "/s"
@@ -122,7 +122,7 @@ func (m torrentsModel) view(width int) string {
 				cursor,
 				activeIconStyle.Render(" "),
 				torrentActiveStyle.Render(name),
-				renderMiniProgress(t.Progress, progressWidth),
+				renderMiniProgress(float64(t.Progress), progressWidth),
 				sizeStyle.Render(api.FormatSize(t.Size)),
 				stats)
 		}

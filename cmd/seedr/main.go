@@ -13,10 +13,29 @@ import (
 	"github.com/Aayush9029/seedr/internal/config"
 	"github.com/Aayush9029/seedr/internal/tui"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/spf13/cobra"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
+
+// ── CLI colors ──
+
+var (
+	cGreen  = lipgloss.NewStyle().Foreground(lipgloss.Color("#A6E3A1"))
+	cRed    = lipgloss.NewStyle().Foreground(lipgloss.Color("#F38BA8"))
+	cYellow = lipgloss.NewStyle().Foreground(lipgloss.Color("#F9E2AF"))
+	cBlue   = lipgloss.NewStyle().Foreground(lipgloss.Color("#89B4FA"))
+	cCyan   = lipgloss.NewStyle().Foreground(lipgloss.Color("#94E2D5"))
+	cPurple = lipgloss.NewStyle().Foreground(lipgloss.Color("#CBA6F7"))
+	cDim    = lipgloss.NewStyle().Foreground(lipgloss.Color("#6C7086"))
+	cWhite  = lipgloss.NewStyle().Foreground(lipgloss.Color("#CDD6F4"))
+	cBold   = lipgloss.NewStyle().Bold(true)
+)
+
+func ok(msg string) string   { return cGreen.Render("✓ " + msg) }
+func warn(msg string) string { return cYellow.Render("⚠ " + msg) }
+func fail(msg string) string { return cRed.Render("✗ " + msg) }
 
 func main() {
 	rootCmd := &cobra.Command{
@@ -44,7 +63,8 @@ func main() {
 	}
 }
 
-// ensureAuth loads config and ensures we have a valid token.
+// ── Auth ──
+
 func ensureAuth() (*config.Config, *seedrapi.Client, error) {
 	cfg, err := config.Load()
 	if err != nil {
@@ -54,7 +74,7 @@ func ensureAuth() (*config.Config, *seedrapi.Client, error) {
 	client := seedrapi.NewClient(cfg)
 
 	if !cfg.HasToken() {
-		fmt.Println("No saved token. Please login.")
+		fmt.Println(cYellow.Render("No saved token. Please login."))
 		if err := interactiveLogin(cfg, client); err != nil {
 			return nil, nil, err
 		}
@@ -67,14 +87,14 @@ func interactiveLogin(cfg *config.Config, client *seedrapi.Client) error {
 	reader := bufio.NewReader(os.Stdin)
 
 	email := cfg.Email
-	fmt.Printf("Email [%s]: ", email)
+	fmt.Printf("%s [%s]: ", cPurple.Render("Email"), email)
 	line, _ := reader.ReadString('\n')
 	line = strings.TrimSpace(line)
 	if line != "" {
 		email = line
 	}
 
-	fmt.Print("Password: ")
+	fmt.Printf("%s: ", cPurple.Render("Password"))
 	password, _ := reader.ReadString('\n')
 	password = strings.TrimSpace(password)
 
@@ -86,9 +106,11 @@ func interactiveLogin(cfg *config.Config, client *seedrapi.Client) error {
 		return fmt.Errorf("login failed: %w", err)
 	}
 
-	fmt.Println("Login successful! Token saved.")
+	fmt.Println(ok("Login successful! Token saved."))
 	return nil
 }
+
+// ── Commands ──
 
 func runTUI(cmd *cobra.Command, args []string) error {
 	_, client, err := ensureAuth()
@@ -124,13 +146,13 @@ func loginCmd() *cobra.Command {
 
 			if password == "" {
 				reader := bufio.NewReader(os.Stdin)
-				fmt.Printf("Email [%s]: ", email)
+				fmt.Printf("%s [%s]: ", cPurple.Render("Email"), email)
 				line, _ := reader.ReadString('\n')
 				line = strings.TrimSpace(line)
 				if line != "" {
 					email = line
 				}
-				fmt.Print("Password: ")
+				fmt.Printf("%s: ", cPurple.Render("Password"))
 				pw, _ := reader.ReadString('\n')
 				password = strings.TrimSpace(pw)
 			}
@@ -139,7 +161,7 @@ func loginCmd() *cobra.Command {
 				return err
 			}
 
-			fmt.Println("✓ Logged in. Token saved to", config.Path())
+			fmt.Println(ok("Logged in. Token saved to " + config.Path()))
 			return nil
 		},
 	}
@@ -174,60 +196,66 @@ func lsCmd() *cobra.Command {
 			if name == "" {
 				name = "My Files"
 			}
-			fmt.Printf("  %s\n\n", name)
+			fmt.Printf("\n  %s\n\n", cPurple.Bold(true).Render(name))
 
 			empty := true
 
 			for _, f := range contents.Folders {
 				empty = false
-				fmt.Printf("    %-60s  %10s  id:%d\n",
-					f.Name,
-					seedrapi.FormatSize(f.Size),
-					f.ID)
+				fmt.Printf("  %s %-55s  %s  %s\n",
+					cCyan.Render(""),
+					cCyan.Bold(true).Render(f.Name),
+					cDim.Render(seedrapi.FormatSize(f.Size)),
+					cDim.Render(fmt.Sprintf("id:%d", f.ID)))
 			}
 			for _, f := range contents.Files {
 				empty = false
-				icon := "  "
+				icon := ""
 				if f.PlayVideo {
-					icon = "  "
+					icon = ""
 				} else if f.PlayAudio {
-					icon = "  "
+					icon = ""
 				}
-				fmt.Printf("  %s %-58s  %10s  id:%d\n",
-					icon,
-					f.Name,
-					seedrapi.FormatSize(f.Size),
-					f.FolderFileID)
+				fmt.Printf("  %s %-55s  %s  %s\n",
+					cWhite.Render(icon),
+					cWhite.Render(f.Name),
+					cDim.Render(seedrapi.FormatSize(f.Size)),
+					cDim.Render(fmt.Sprintf("id:%d", f.FolderFileID)))
 			}
 			for _, t := range contents.Torrents {
 				empty = false
 				if t.Progress >= 100 {
-					fmt.Printf("  ✓ %-58s  %10s  id:%d\n",
-						t.Name,
-						seedrapi.FormatSize(t.Size),
-						t.ID)
+					fmt.Printf("  %s %-55s  %s  %s\n",
+						cGreen.Render(""),
+						cGreen.Render(t.Name),
+						cDim.Render(seedrapi.FormatSize(t.Size)),
+						cDim.Render(fmt.Sprintf("id:%d", t.ID)))
 				} else {
-					bar := renderCLIProgress(t.Progress, 15)
-					fmt.Printf("    %-58s  %s %3.0f%%  id:%d\n",
-						t.Name,
+					bar := renderColorProgress(float64(t.Progress), 15)
+					fmt.Printf("  %s %-55s  %s %s  %s\n",
+						cYellow.Render(""),
+						cYellow.Render(t.Name),
 						bar,
-						t.Progress,
-						t.ID)
+						cYellow.Render(fmt.Sprintf("%.0f%%", t.Progress)),
+						cDim.Render(fmt.Sprintf("id:%d", t.ID)))
 				}
 			}
 
 			if empty {
-				fmt.Println("  (empty)")
+				fmt.Println("  " + cDim.Render("(empty)"))
 			}
 
 			pct := float64(0)
 			if contents.SpaceMax > 0 {
 				pct = float64(contents.SpaceUsed) / float64(contents.SpaceMax) * 100
 			}
-			fmt.Printf("\n  Storage: %s / %s (%.0f%%)\n",
-				seedrapi.FormatSize(contents.SpaceUsed),
-				seedrapi.FormatSize(contents.SpaceMax),
-				pct)
+			bar := renderColorProgress(pct, 20)
+			fmt.Printf("\n  %s %s %s / %s (%s)\n\n",
+				cDim.Render("Storage:"),
+				bar,
+				cBlue.Render(seedrapi.FormatSize(contents.SpaceUsed)),
+				cBlue.Render(seedrapi.FormatSize(contents.SpaceMax)),
+				cDim.Render(fmt.Sprintf("%.0f%%", pct)))
 
 			return nil
 		},
@@ -249,11 +277,30 @@ func addCmd() *cobra.Command {
 			}
 
 			input := args[0]
+
+			// Check space before adding
+			mb, _ := client.GetMemoryBandwidth()
+			if mb != nil {
+				free := mb.SpaceMax - mb.SpaceUsed
+				fmt.Printf("  %s %s free\n",
+					cDim.Render("Space:"),
+					cBlue.Render(seedrapi.FormatSize(free)))
+			}
+
 			resp, err := client.AddTorrent(input, folderID)
 			if err != nil {
 				return fmt.Errorf("failed to add torrent: %w", err)
 			}
 			if resp.Error != "" {
+				if strings.Contains(strings.ToLower(resp.Error), "space") ||
+					strings.Contains(strings.ToLower(resp.Error), "storage") ||
+					strings.Contains(strings.ToLower(resp.Error), "full") {
+					freeStr := ""
+					if mb != nil {
+						freeStr = fmt.Sprintf(" (have %s free)", seedrapi.FormatSize(mb.SpaceMax-mb.SpaceUsed))
+					}
+					return fmt.Errorf("not enough space on Seedr%s — delete files with 'seedr rm' first", freeStr)
+				}
 				return fmt.Errorf("%s", resp.Error)
 			}
 
@@ -262,63 +309,13 @@ func addCmd() *cobra.Command {
 				title = magnetDisplayName(input)
 			}
 
-			fmt.Printf("✓ Added: %s\n", title)
+			fmt.Println(ok(title))
 
 			if !watch {
-				if resp.ProgressURL != "" {
-					fmt.Println("  Use -w to watch download progress")
-				}
 				return nil
 			}
 
-			if resp.ProgressURL == "" {
-				fmt.Println("  No progress URL available")
-				return nil
-			}
-
-			// Poll progress until complete
-			fmt.Println()
-			failures := 0
-			for {
-				prog, err := client.GetTorrentProgress(resp.ProgressURL)
-				if err != nil {
-					failures++
-					if failures > 5 {
-						return fmt.Errorf("lost connection to progress tracker")
-					}
-					time.Sleep(2 * time.Second)
-					continue
-				}
-				failures = 0
-
-				// Use title from progress if we didn't have one
-				if prog.Title != "" && title == magnetDisplayName(input) {
-					title = prog.Title
-					fmt.Printf("\r  %s\n", title)
-				}
-
-				bar := renderCLIProgress(float64(prog.Progress), 30)
-				rate := seedrapi.FormatSize(prog.Rate) + "/s"
-				fmt.Printf("\r  %s %3d%%  ↓ %-12s S:%d",
-					bar, prog.Progress, rate, prog.Seeders)
-
-				if prog.Progress >= 100 {
-					fmt.Printf("\n\n✓ Download complete!\n")
-					break
-				}
-				if prog.Stopped {
-					fmt.Printf("\n\n⚠ Torrent stopped")
-					if len(prog.Warnings) > 0 {
-						fmt.Printf(": %s", strings.Join(prog.Warnings, ", "))
-					}
-					fmt.Println()
-					break
-				}
-
-				time.Sleep(2 * time.Second)
-			}
-
-			return nil
+			return pollServerDownload(client, title)
 		},
 	}
 
@@ -347,7 +344,7 @@ func dlCmd() *cobra.Command {
 			}
 
 			if resp.Name != "" {
-				fmt.Printf("  %s (%s)\n", resp.Name, seedrapi.FormatSize(resp.Size))
+				fmt.Printf("  %s %s\n", cWhite.Render(resp.Name), cDim.Render("("+seedrapi.FormatSize(resp.Size)+")"))
 			}
 			fmt.Println(resp.URL)
 			return nil
@@ -390,7 +387,7 @@ Examples:
 				return err
 			}
 
-			fmt.Printf("✓ Deleted %s %s\n", itemType, itemID)
+			fmt.Println(ok(fmt.Sprintf("Deleted %s %s", itemType, itemID)))
 			return nil
 		},
 	}
@@ -417,20 +414,29 @@ func searchCmd() *cobra.Command {
 			}
 
 			if len(resp.Folders) == 0 && len(resp.Files) == 0 {
-				fmt.Printf("  No results for %q\n", query)
+				fmt.Println("  " + cDim.Render(fmt.Sprintf("No results for %q", query)))
 				return nil
 			}
 
-			fmt.Printf("  Results for %q:\n\n", query)
+			fmt.Printf("\n  %s %s\n\n",
+				cPurple.Render(""),
+				cPurple.Bold(true).Render(fmt.Sprintf("Results for %q", query)))
 
 			for _, f := range resp.Folders {
-				fmt.Printf("    %-50s  %10s  id:%d\n",
-					f.Name, seedrapi.FormatSize(f.Size), f.ID)
+				fmt.Printf("  %s %-50s  %s  %s\n",
+					cCyan.Render(""),
+					cCyan.Render(f.Name),
+					cDim.Render(seedrapi.FormatSize(f.Size)),
+					cDim.Render(fmt.Sprintf("id:%d", f.ID)))
 			}
 			for _, f := range resp.Files {
-				fmt.Printf("    %-50s  %10s  id:%d\n",
-					f.Name, seedrapi.FormatSize(f.Size), f.FolderFileID)
+				fmt.Printf("  %s %-50s  %s  %s\n",
+					cWhite.Render(""),
+					cWhite.Render(f.Name),
+					cDim.Render(seedrapi.FormatSize(f.Size)),
+					cDim.Render(fmt.Sprintf("id:%d", f.FolderFileID)))
 			}
+			fmt.Println()
 			return nil
 		},
 	}
@@ -468,18 +474,27 @@ func statusCmd() *cobra.Command {
 			if mb.SpaceMax > 0 {
 				pct = float64(mb.SpaceUsed) / float64(mb.SpaceMax) * 100
 			}
-			bar := renderCLIProgress(pct, 20)
+			bar := renderColorProgress(pct, 20)
 
-			fmt.Printf("  Account:   %s (%s)\n", settings.Account.Username, settings.Account.Email)
-			fmt.Printf("  Plan:      %s\n", plan)
-			fmt.Printf("  Storage:   %s %s / %s (%.0f%%)\n",
+			fmt.Println()
+			fmt.Printf("  %s  %s %s\n",
+				cDim.Render("Account:"),
+				cWhite.Render(settings.Account.Username),
+				cDim.Render("("+settings.Account.Email+")"))
+			fmt.Printf("  %s     %s\n",
+				cDim.Render("Plan:"),
+				cPurple.Render(plan))
+			fmt.Printf("  %s  %s %s / %s (%s)\n",
+				cDim.Render("Storage:"),
 				bar,
-				seedrapi.FormatSize(mb.SpaceUsed),
-				seedrapi.FormatSize(mb.SpaceMax),
-				pct)
-			fmt.Printf("  Bandwidth: %s / %s\n",
-				seedrapi.FormatSize(mb.BandwidthUsed),
-				seedrapi.FormatSize(mb.BandwidthMax))
+				cBlue.Render(seedrapi.FormatSize(mb.SpaceUsed)),
+				cBlue.Render(seedrapi.FormatSize(mb.SpaceMax)),
+				cDim.Render(fmt.Sprintf("%.0f%%", pct)))
+			fmt.Printf("  %s    %s / %s\n",
+				cDim.Render("Band:"),
+				cBlue.Render(seedrapi.FormatSize(mb.BandwidthUsed)),
+				cBlue.Render(seedrapi.FormatSize(mb.BandwidthMax)))
+			fmt.Println()
 
 			return nil
 		},
@@ -505,9 +520,9 @@ func archiveCmd() *cobra.Command {
 				return fmt.Errorf("archive failed: %s", resp.Error)
 			}
 
-			fmt.Println("✓ Archive created")
+			fmt.Println(ok("Archive created"))
 			if resp.URL != "" {
-				fmt.Println(resp.URL)
+				fmt.Println("  " + resp.URL)
 			}
 			return nil
 		},
@@ -521,22 +536,320 @@ func configCmd() *cobra.Command {
 		Run: func(cmd *cobra.Command, args []string) {
 			cfg, err := config.Load()
 			if err != nil {
-				fmt.Printf("  Error: %v\n", err)
+				fmt.Println(fail(err.Error()))
 				return
 			}
 
-			fmt.Printf("  Config: %s\n", config.Path())
-			fmt.Printf("  Email:  %s\n", cfg.Email)
+			fmt.Println()
+			fmt.Printf("  %s  %s\n", cDim.Render("Config:"), cWhite.Render(config.Path()))
+			fmt.Printf("  %s   %s\n", cDim.Render("Email:"), cWhite.Render(cfg.Email))
 			if cfg.HasToken() {
-				fmt.Println("  Auth:   ✓ logged in")
+				fmt.Printf("  %s    %s\n", cDim.Render("Auth:"), cGreen.Render("● logged in"))
 			} else {
-				fmt.Println("  Auth:   ✗ not logged in")
+				fmt.Printf("  %s    %s\n", cDim.Render("Auth:"), cRed.Render("○ not logged in"))
 			}
+			fmt.Println()
 		},
 	}
 }
 
-// magnetDisplayName extracts a human-readable name from a magnet URI.
+// ── Proxy command ──
+
+func proxyCmd() *cobra.Command {
+	var folderID string
+	var outDir string
+	var clean bool
+
+	cmd := &cobra.Command{
+		Use:   "proxy <magnet_or_url>",
+		Short: "Add torrent, wait for server download, then download files locally",
+		Long: `Proxy downloads through Seedr: adds the torrent, polls until the
+server finishes downloading, then streams all files to your machine.
+
+Examples:
+  seedr proxy "magnet:?xt=urn:btih:ABC123"
+  seedr proxy -o ~/Downloads "magnet:?xt=urn:btih:ABC123"
+  seedr proxy --clean "magnet:?xt=urn:btih:ABC123"`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, client, err := ensureAuth()
+			if err != nil {
+				return err
+			}
+
+			input := args[0]
+			title := magnetDisplayName(input)
+
+			// ── Phase 1: Check space ──
+			mb, err := client.GetMemoryBandwidth()
+			if err == nil {
+				freeSpace := mb.SpaceMax - mb.SpaceUsed
+				fmt.Printf("\n  %s %s free of %s\n",
+					cDim.Render("Space:"),
+					cBlue.Render(seedrapi.FormatSize(freeSpace)),
+					cBlue.Render(seedrapi.FormatSize(mb.SpaceMax)))
+			}
+
+			// ── Phase 2: Add torrent ──
+			fmt.Printf("  %s\n", cYellow.Render("⇡ Adding torrent..."))
+
+			resp, err := client.AddTorrent(input, folderID)
+			if err != nil {
+				return fmt.Errorf("failed to add torrent: %w", err)
+			}
+			if resp.Error != "" {
+				errLower := strings.ToLower(resp.Error)
+				if strings.Contains(errLower, "space") ||
+					strings.Contains(errLower, "storage") ||
+					strings.Contains(errLower, "full") ||
+					strings.Contains(errLower, "not_enough") {
+					freeStr := ""
+					if mb != nil {
+						freeStr = seedrapi.FormatSize(mb.SpaceMax - mb.SpaceUsed)
+					}
+					fmt.Println()
+					fmt.Println("  " + fail("Not enough space on Seedr"))
+					if freeStr != "" {
+						fmt.Printf("  %s %s free of %s\n",
+							cDim.Render("Available:"),
+							cRed.Render(freeStr),
+							cBlue.Render(seedrapi.FormatSize(mb.SpaceMax)))
+					}
+					fmt.Printf("  %s\n\n", cDim.Render("Delete files with 'seedr rm' or use 'seedr ls' to see what's using space"))
+					return fmt.Errorf("not enough space")
+				}
+				return fmt.Errorf("%s", resp.Error)
+			}
+
+			if resp.Title != "" {
+				title = resp.Title
+			}
+			fmt.Printf("  %s\n\n", ok(title))
+
+			// ── Phase 3: Poll server-side download via ListContents ──
+			fmt.Printf("  %s\n\n", cCyan.Render("⇣ Seedr is downloading..."))
+
+			start := time.Now()
+			prevFolderCount := -1
+
+			// Get initial folder count
+			initContents, _ := client.ListContents("0")
+			if initContents != nil {
+				prevFolderCount = len(initContents.Folders)
+			}
+
+			for {
+				contents, err := client.ListContents("0")
+				if err != nil {
+					time.Sleep(3 * time.Second)
+					continue
+				}
+
+				// Look for our torrent in the active torrents list
+				found := false
+				for _, t := range contents.Torrents {
+					found = true
+					elapsed := time.Since(start).Truncate(time.Second)
+					bar := renderColorProgress(float64(t.Progress), 30)
+					rate := seedrapi.FormatSize(t.DownloadRate) + "/s"
+
+					if t.Name != "" {
+						title = t.Name
+					}
+
+					fmt.Printf("\r    %s %s  ↓ %-12s S:%-4d %s",
+						bar,
+						cWhite.Render(fmt.Sprintf("%3.0f%%", t.Progress)),
+						cBlue.Render(rate),
+						t.Seeders,
+						cDim.Render(elapsed.String()))
+
+					break // first match
+				}
+
+				// If no active torrent and we have more folders than before → done
+				if !found {
+					if prevFolderCount >= 0 && len(contents.Folders) > prevFolderCount {
+						fmt.Printf("\n\n  %s\n", ok("Server download complete"))
+						break
+					}
+					// Also done if no torrents and folders exist (first-time or single)
+					if len(contents.Folders) > 0 && len(contents.Torrents) == 0 {
+						fmt.Printf("\n\n  %s\n", ok("Server download complete"))
+						break
+					}
+				}
+
+				time.Sleep(3 * time.Second)
+			}
+
+			// ── Phase 4: Find the downloaded folder ──
+			fmt.Printf("  %s\n", cDim.Render("Finding files..."))
+
+			var contents *seedrapi.FolderContents
+			var targetFolderID int
+			for attempt := 0; attempt < 15; attempt++ {
+				contents, err = client.ListContents("0")
+				if err != nil {
+					time.Sleep(2 * time.Second)
+					continue
+				}
+
+				// Find folder matching our torrent title
+				for _, f := range contents.Folders {
+					if f.Name == title || (resp.Title != "" && f.Name == resp.Title) {
+						targetFolderID = f.ID
+						break
+					}
+				}
+				if targetFolderID != 0 {
+					break
+				}
+
+				// Fallback: newest folder (highest ID)
+				if len(contents.Folders) > 0 {
+					best := contents.Folders[0]
+					for _, f := range contents.Folders[1:] {
+						if f.ID > best.ID {
+							best = f
+						}
+					}
+					targetFolderID = best.ID
+					title = best.Name
+					break
+				}
+
+				time.Sleep(2 * time.Second)
+			}
+
+			if targetFolderID == 0 {
+				return fmt.Errorf("no folders found after download")
+			}
+
+			// Get folder contents
+			folderContents, err := client.ListContents(fmt.Sprintf("%d", targetFolderID))
+			if err != nil {
+				return fmt.Errorf("listing folder: %w", err)
+			}
+
+			if len(folderContents.Files) == 0 {
+				return fmt.Errorf("no files in folder %q", folderContents.Name)
+			}
+
+			// ── Phase 5: Download files locally ──
+			destDir := outDir
+			if destDir == "" {
+				destDir = "."
+			}
+
+			if len(folderContents.Files) > 1 {
+				destDir = filepath.Join(destDir, sanitizeFilename(folderContents.Name))
+				if err := os.MkdirAll(destDir, 0755); err != nil {
+					return fmt.Errorf("creating directory: %w", err)
+				}
+			}
+
+			var totalSize int64
+			for _, f := range folderContents.Files {
+				totalSize += f.Size
+			}
+
+			fmt.Printf("\n  %s %d file(s), %s → %s\n\n",
+				cCyan.Render("⇣"),
+				len(folderContents.Files),
+				cBlue.Render(seedrapi.FormatSize(totalSize)),
+				cWhite.Render(destDir))
+
+			for i, f := range folderContents.Files {
+				fetchResp, err := client.FetchFile(fmt.Sprintf("%d", f.FolderFileID))
+				if err != nil {
+					fmt.Println("  " + fail(fmt.Sprintf("%s: %v", f.Name, err)))
+					continue
+				}
+				if fetchResp.Error != "" {
+					fmt.Println("  " + fail(fmt.Sprintf("%s: %s", f.Name, fetchResp.Error)))
+					continue
+				}
+
+				destPath := filepath.Join(destDir, f.Name)
+				displayName := f.Name
+				runes := []rune(displayName)
+				if len(runes) > 50 {
+					displayName = string(runes[:47]) + "…"
+				}
+
+				fmt.Printf("  %s %s %s\n",
+					cDim.Render(fmt.Sprintf("[%d/%d]", i+1, len(folderContents.Files))),
+					cWhite.Render(displayName),
+					cDim.Render("("+seedrapi.FormatSize(f.Size)+")"))
+
+				dlStart := time.Now()
+				lastUpdate := time.Now()
+
+				err = client.DownloadFile(fetchResp.URL, destPath, func(written, total int64) {
+					if time.Since(lastUpdate) < 150*time.Millisecond {
+						return
+					}
+					lastUpdate = time.Now()
+
+					elapsed := time.Since(dlStart).Seconds()
+					if elapsed < 0.01 {
+						elapsed = 0.01
+					}
+					rate := float64(written) / elapsed
+					pct := float64(0)
+					if total > 0 {
+						pct = float64(written) / float64(total) * 100
+					}
+
+					bar := renderColorProgress(pct, 25)
+					eta := ""
+					if rate > 0 && total > 0 {
+						remaining := float64(total-written) / rate
+						eta = formatDuration(time.Duration(remaining) * time.Second)
+					}
+
+					fmt.Printf("\r    %s %s  %s  ETA %s   ",
+						bar,
+						cWhite.Render(fmt.Sprintf("%3.0f%%", pct)),
+						cBlue.Render(seedrapi.FormatSize(int64(rate))+"/s"),
+						cDim.Render(eta))
+				})
+
+				if err != nil {
+					fmt.Println("\n  " + fail(fmt.Sprintf("Download failed: %v", err)))
+					continue
+				}
+
+				elapsed := time.Since(dlStart).Truncate(time.Millisecond)
+				fmt.Printf("\r    %s%s\n",
+					ok(fmt.Sprintf("Done in %s", elapsed)),
+					strings.Repeat(" ", 40))
+			}
+
+			// ── Phase 6: Cleanup ──
+			if clean {
+				fmt.Printf("\n  %s\n", cDim.Render("Cleaning up from Seedr..."))
+				if err := client.DeleteFolder(fmt.Sprintf("%d", targetFolderID)); err != nil {
+					fmt.Println("  " + warn(fmt.Sprintf("Cleanup failed: %v", err)))
+				} else {
+					fmt.Println("  " + ok("Removed from Seedr"))
+				}
+			}
+
+			fmt.Printf("\n  %s\n\n", ok("All done!"))
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVarP(&folderID, "folder", "f", "-1", "Target folder ID on Seedr")
+	cmd.Flags().StringVarP(&outDir, "output", "o", "", "Output directory (default: current directory)")
+	cmd.Flags().BoolVar(&clean, "clean", false, "Delete from Seedr after downloading")
+	return cmd
+}
+
+// ── Helpers ──
+
 func magnetDisplayName(magnet string) string {
 	u, err := url.Parse(magnet)
 	if err != nil {
@@ -559,311 +872,58 @@ func magnetDisplayName(magnet string) string {
 	return "unknown torrent"
 }
 
-func renderCLIProgress(pct float64, width int) string {
+func renderColorProgress(pct float64, width int) string {
 	filled := int(pct / 100 * float64(width))
 	if filled > width {
 		filled = width
 	}
 	empty := width - filled
-	return "[" + strings.Repeat("█", filled) + strings.Repeat("░", empty) + "]"
+	return cGreen.Render(strings.Repeat("█", filled)) +
+		cDim.Render(strings.Repeat("░", empty))
 }
 
-func proxyCmd() *cobra.Command {
-	var folderID string
-	var outDir string
-	var clean bool
+func pollServerDownload(client *seedrapi.Client, title string) error {
+	fmt.Printf("\n  %s\n\n", cCyan.Render("⇣ Waiting for server download..."))
 
-	cmd := &cobra.Command{
-		Use:   "proxy <magnet_or_url>",
-		Short: "Add torrent, wait for download, then download files locally",
-		Long: `Proxy downloads through Seedr: adds the torrent, polls until the
-server finishes downloading, then streams all files to your machine.
+	start := time.Now()
 
-Examples:
-  seedr proxy "magnet:?xt=urn:btih:ABC123"
-  seedr proxy -o ~/Downloads "magnet:?xt=urn:btih:ABC123"
-  seedr proxy --clean "magnet:?xt=urn:btih:ABC123"`,
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			_, client, err := ensureAuth()
-			if err != nil {
-				return err
-			}
+	for {
+		contents, err := client.ListContents("0")
+		if err != nil {
+			time.Sleep(3 * time.Second)
+			continue
+		}
 
-			input := args[0]
-			title := magnetDisplayName(input)
+		found := false
+		for _, t := range contents.Torrents {
+			found = true
+			elapsed := time.Since(start).Truncate(time.Second)
+			bar := renderColorProgress(float64(t.Progress), 30)
+			rate := seedrapi.FormatSize(t.DownloadRate) + "/s"
 
-			// ── Phase 1: Add torrent ──
-			fmt.Printf("\n  ⇡ Adding torrent...\n")
+			fmt.Printf("\r    %s %s  ↓ %-12s S:%-4d %s",
+				bar,
+				cWhite.Render(fmt.Sprintf("%3.0f%%", t.Progress)),
+				cBlue.Render(rate),
+				t.Seeders,
+				cDim.Render(elapsed.String()))
 
-			resp, err := client.AddTorrent(input, folderID)
-			if err != nil {
-				return fmt.Errorf("failed to add torrent: %w", err)
-			}
-			if resp.Error != "" {
-				return fmt.Errorf("%s", resp.Error)
-			}
+			break
+		}
 
-			if resp.Title != "" {
-				title = resp.Title
-			}
-			fmt.Printf("  ✓ %s\n\n", title)
-
-			// ── Phase 2: Wait for server-side download ──
-			if resp.ProgressURL != "" {
-				fmt.Printf("  ⇣ Seedr is downloading...\n\n")
-				failures := 0
-				start := time.Now()
-
-				for {
-					prog, err := client.GetTorrentProgress(resp.ProgressURL)
-					if err != nil {
-						failures++
-						if failures > 10 {
-							return fmt.Errorf("lost connection to progress tracker")
-						}
-						time.Sleep(2 * time.Second)
-						continue
-					}
-					failures = 0
-
-					if prog.Title != "" && title == magnetDisplayName(input) {
-						title = prog.Title
-					}
-
-					elapsed := time.Since(start).Truncate(time.Second)
-					bar := renderCLIProgress(float64(prog.Progress), 30)
-					rate := seedrapi.FormatSize(prog.Rate) + "/s"
-					fmt.Printf("\r    %s %3d%%  ↓ %-12s S:%-4d %s",
-						bar, prog.Progress, rate, prog.Seeders, elapsed)
-
-					if prog.Progress >= 100 {
-						fmt.Printf("\n\n  ✓ Server download complete\n")
-						break
-					}
-					if prog.Stopped {
-						fmt.Println()
-						if len(prog.Warnings) > 0 {
-							return fmt.Errorf("torrent stopped: %s", strings.Join(prog.Warnings, ", "))
-						}
-						return fmt.Errorf("torrent stopped unexpectedly")
-					}
-
-					time.Sleep(2 * time.Second)
-				}
-			} else {
-				// No progress URL — poll via folder listing
-				fmt.Printf("  ⇣ Seedr is downloading (polling)...\n\n")
-				start := time.Now()
-
-				for {
-					contents, err := client.ListContents("0")
-					if err != nil {
-						time.Sleep(3 * time.Second)
-						continue
-					}
-
-					// Check for active torrents
-					activeTorrent := false
-					for _, t := range contents.Torrents {
-						elapsed := time.Since(start).Truncate(time.Second)
-						bar := renderCLIProgress(t.Progress, 30)
-						rate := seedrapi.FormatSize(t.DownloadRate) + "/s"
-
-						if t.Name != "" {
-							title = t.Name
-						}
-
-						fmt.Printf("\r    %s %3.0f%%  ↓ %-12s S:%-4d %s",
-							bar, t.Progress, rate, t.Seeders, elapsed)
-
-						if t.Progress < 100 {
-							activeTorrent = true
-						}
-						break // only care about the first/our torrent
-					}
-
-					if !activeTorrent && len(contents.Torrents) == 0 {
-						// Check if a new folder appeared (download might be done)
-						if len(contents.Folders) > 0 {
-							fmt.Printf("\n\n  ✓ Server download complete\n")
-							break
-						}
-					}
-
-					if !activeTorrent && len(contents.Torrents) > 0 {
-						fmt.Printf("\n\n  ✓ Server download complete\n")
-						break
-					}
-
-					time.Sleep(3 * time.Second)
-				}
-			}
-
-			// ── Phase 3: Find the downloaded folder ──
-			fmt.Printf("  ⌕ Finding files...\n")
-
-			// Retry a few times — folder may take a moment to appear
-			var contents *seedrapi.FolderContents
-			var targetFolderID int
-			for attempt := 0; attempt < 10; attempt++ {
-				contents, err = client.ListContents("0")
-				if err != nil {
-					return fmt.Errorf("listing files: %w", err)
-				}
-
-				// Find the folder that matches our torrent
-				for _, f := range contents.Folders {
-					if f.Name == title || (resp.Title != "" && f.Name == resp.Title) {
-						targetFolderID = f.ID
-						break
-					}
-				}
-				if targetFolderID != 0 {
-					break
-				}
-
-				// Maybe it hasn't appeared yet
-				time.Sleep(2 * time.Second)
-			}
-
-			if targetFolderID == 0 {
-				// Couldn't find by name — use the most recent folder
-				if len(contents.Folders) > 0 {
-					targetFolderID = contents.Folders[len(contents.Folders)-1].ID
-					fmt.Printf("  ⚠ Could not match folder by name, using: %s\n",
-						contents.Folders[len(contents.Folders)-1].Name)
-				} else {
-					return fmt.Errorf("no folders found after download")
-				}
-			}
-
-			// Get folder contents
-			folderContents, err := client.ListContents(fmt.Sprintf("%d", targetFolderID))
-			if err != nil {
-				return fmt.Errorf("listing folder: %w", err)
-			}
-
-			if len(folderContents.Files) == 0 {
-				return fmt.Errorf("no files found in folder %q", folderContents.Name)
-			}
-
-			// ── Phase 4: Download files locally ──
-			destDir := outDir
-			if destDir == "" {
-				destDir = "."
-			}
-
-			// Create subfolder for multi-file downloads
-			if len(folderContents.Files) > 1 {
-				destDir = filepath.Join(destDir, sanitizeFilename(folderContents.Name))
-				if err := os.MkdirAll(destDir, 0755); err != nil {
-					return fmt.Errorf("creating directory: %w", err)
-				}
-			}
-
-			fmt.Printf("\n  ⇣ Downloading %d file(s) to %s\n\n", len(folderContents.Files), destDir)
-
-			for i, f := range folderContents.Files {
-				// Get download URL
-				fetchResp, err := client.FetchFile(fmt.Sprintf("%d", f.FolderFileID))
-				if err != nil {
-					fmt.Printf("  ✗ %s: %v\n", f.Name, err)
-					continue
-				}
-				if fetchResp.Error != "" {
-					fmt.Printf("  ✗ %s: %s\n", f.Name, fetchResp.Error)
-					continue
-				}
-
-				destPath := filepath.Join(destDir, f.Name)
-				displayName := f.Name
-				runes := []rune(displayName)
-				if len(runes) > 50 {
-					displayName = string(runes[:47]) + "…"
-				}
-
-				fmt.Printf("  [%d/%d] %s (%s)\n",
-					i+1, len(folderContents.Files),
-					displayName,
-					seedrapi.FormatSize(f.Size))
-
-				start := time.Now()
-				lastUpdate := time.Now()
-
-				err = client.DownloadFile(fetchResp.URL, destPath, func(written, total int64) {
-					// Throttle updates to avoid flickering
-					if time.Since(lastUpdate) < 100*time.Millisecond {
-						return
-					}
-					lastUpdate = time.Now()
-
-					elapsed := time.Since(start).Seconds()
-					if elapsed == 0 {
-						elapsed = 0.01
-					}
-					rate := float64(written) / elapsed
-					pct := float64(0)
-					if total > 0 {
-						pct = float64(written) / float64(total) * 100
-					}
-
-					bar := renderCLIProgress(pct, 25)
-					eta := ""
-					if rate > 0 && total > 0 {
-						remaining := float64(total-written) / rate
-						eta = formatDuration(time.Duration(remaining) * time.Second)
-					}
-
-					fmt.Printf("\r    %s %3.0f%%  %s/s  ETA %s   ",
-						bar, pct,
-						seedrapi.FormatSize(int64(rate)),
-						eta)
-				})
-
-				if err != nil {
-					fmt.Printf("\n  ✗ Download failed: %v\n", err)
-					continue
-				}
-
-				elapsed := time.Since(start).Truncate(time.Millisecond)
-				fmt.Printf("\r    ✓ Done in %s%s\n",
-					elapsed,
-					strings.Repeat(" ", 40)) // clear remaining progress text
-			}
-
-			// ── Phase 5: Cleanup ──
-			if clean {
-				fmt.Printf("\n  🧹 Cleaning up from Seedr...\n")
-				if err := client.DeleteFolder(fmt.Sprintf("%d", targetFolderID)); err != nil {
-					fmt.Printf("  ⚠ Cleanup failed: %v\n", err)
-				} else {
-					fmt.Printf("  ✓ Removed from Seedr\n")
-				}
-			}
-
-			fmt.Printf("\n  ✓ All done!\n\n")
+		if !found && len(contents.Folders) > 0 {
+			fmt.Printf("\n\n  %s\n", ok("Server download complete"))
 			return nil
-		},
-	}
+		}
 
-	cmd.Flags().StringVarP(&folderID, "folder", "f", "-1", "Target folder ID on Seedr")
-	cmd.Flags().StringVarP(&outDir, "output", "o", "", "Output directory (default: current directory)")
-	cmd.Flags().BoolVar(&clean, "clean", false, "Delete from Seedr after downloading")
-	return cmd
+		time.Sleep(3 * time.Second)
+	}
 }
 
 func sanitizeFilename(name string) string {
 	replacer := strings.NewReplacer(
-		"/", "_",
-		"\\", "_",
-		":", "_",
-		"*", "_",
-		"?", "_",
-		"\"", "_",
-		"<", "_",
-		">", "_",
-		"|", "_",
+		"/", "_", "\\", "_", ":", "_", "*", "_",
+		"?", "_", "\"", "_", "<", "_", ">", "_", "|", "_",
 	)
 	return replacer.Replace(name)
 }
@@ -873,11 +933,7 @@ func formatDuration(d time.Duration) string {
 		return fmt.Sprintf("%ds", int(d.Seconds()))
 	}
 	if d < time.Hour {
-		m := int(d.Minutes())
-		s := int(d.Seconds()) % 60
-		return fmt.Sprintf("%dm%02ds", m, s)
+		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 	}
-	h := int(d.Hours())
-	m := int(d.Minutes()) % 60
-	return fmt.Sprintf("%dh%02dm", h, m)
+	return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 }

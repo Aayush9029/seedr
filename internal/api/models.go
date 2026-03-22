@@ -1,5 +1,32 @@
 package api
 
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+)
+
+// FlexFloat handles JSON values that can be either a number or a string.
+type FlexFloat float64
+
+func (f *FlexFloat) UnmarshalJSON(data []byte) error {
+	var num float64
+	if err := json.Unmarshal(data, &num); err == nil {
+		*f = FlexFloat(num)
+		return nil
+	}
+	var str string
+	if err := json.Unmarshal(data, &str); err == nil {
+		n, err := strconv.ParseFloat(str, 64)
+		if err != nil {
+			return fmt.Errorf("cannot parse %q as float", str)
+		}
+		*f = FlexFloat(n)
+		return nil
+	}
+	return fmt.Errorf("cannot unmarshal %s into FlexFloat", string(data))
+}
+
 // AuthResponse is returned by login and token refresh.
 type AuthResponse struct {
 	AccessToken  string `json:"access_token"`
@@ -54,18 +81,18 @@ type File struct {
 
 // Torrent represents an active/completed torrent.
 type Torrent struct {
-	ID           int     `json:"id"`
-	Name         string  `json:"name"`
-	Size         int64   `json:"size"`
-	Hash         string  `json:"hash"`
-	Progress     float64 `json:"progress"`
-	DownloadRate int64   `json:"download_rate"`
-	UploadRate   int64   `json:"upload_rate"`
-	Seeders      int     `json:"seeders"`
-	Leechers     int     `json:"leechers"`
-	ProgressURL  string  `json:"progress_url"`
-	Stopped      bool    `json:"stopped"`
-	Warnings     []string `json:"warnings"`
+	ID           int       `json:"id"`
+	Name         string    `json:"name"`
+	Size         int64     `json:"size"`
+	Hash         string    `json:"hash"`
+	Progress     FlexFloat `json:"progress"`
+	DownloadRate int64     `json:"download_rate"`
+	UploadRate   int64     `json:"upload_rate"`
+	Seeders      int       `json:"seeders"`
+	Leechers     int       `json:"leechers"`
+	ProgressURL  string    `json:"progress_url"`
+	Stopped      int       `json:"stopped"`
+	Warnings     []string  `json:"warnings"`
 }
 
 // AddTorrentResponse is returned by add_torrent.

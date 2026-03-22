@@ -113,7 +113,7 @@ func (m *browseModel) setContents(contents *api.FolderContents) {
 			name:     t.Name,
 			size:     t.Size,
 			id:       t.ID,
-			progress: t.Progress,
+			progress: float64(t.Progress),
 		})
 	}
 
