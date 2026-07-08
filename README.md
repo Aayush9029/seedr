@@ -1,45 +1,37 @@
-# seedr
+<div align="center">
+  <img src="assets/icon.png" width="128" alt="seedr icon">
 
-CLI and TUI for [seedr.cc](https://www.seedr.cc) cloud torrent service. Browse files, add torrents, download, and manage your account from the terminal.
+  # seedr
+
+  CLI and TUI for [seedr.cc](https://www.seedr.cc) — add torrents, watch progress, and download from the terminal.
+</div>
+
+## Install
+
+```bash
+brew install aayush9029/tap/seedr
+```
+
+Or tap first:
+
+```bash
+brew tap aayush9029/tap
+brew install seedr
+```
 
 ## Usage
 
 ```bash
-# Launch interactive TUI
-seedr
-
-# Login (saves token to ~/.config/seedr/config.json)
-seedr login -e user@example.com -p password
-
-# List root files
-seedr ls
-
-# List a specific folder
-seedr ls 12345
-
-# Add a torrent
-seedr add "magnet:?xt=urn:btih:..."
-
-# Get download URL for a file
-seedr dl 67890
-
-# Delete a file/folder/torrent
-seedr rm file 123
-seedr rm folder 456
-seedr rm torrent 789
-
-# Search files
-seedr search "movie name"
-
-# Account status
-seedr status
-
-# Create zip archive
-seedr archive 12345
-
-# Show config location
-seedr config
+seedr                                  # interactive TUI
+seedr login -e user@example.com -p pw  # saves token to ~/.config/seedr/config.json
+seedr add "magnet:?xt=urn:btih:..."    # add torrent (-w to watch progress)
+seedr proxy "magnet:..." -o ~/Movies   # add, wait, download locally (--clean to remove after)
+seedr ls                               # browse files
+seedr dl 67890                         # get download URL
+seedr rm 12345                         # delete (auto-detects type)
 ```
+
+Also: `search`, `archive`, `status`, `config`.
 
 ## TUI Keybindings
 
@@ -56,13 +48,3 @@ seedr config
 | `r` | Refresh |
 | `g` / `G` | Jump to top/bottom |
 | `q` | Quit |
-
-## Build
-
-```bash
-go build -o seedr ./cmd/seedr
-```
-
-## License
-
-MIT

@@ -15,6 +15,7 @@ import (
 
 const (
 	ResourceURL  = "https://www.seedr.cc/oauth_test/resource.php"
+	RestURL      = "https://www.seedr.cc/rest"
 	TokenURL     = "https://www.seedr.cc/oauth_test/token.php"
 	DeviceCodeURL = "https://www.seedr.cc/api/device/code"
 	DeviceAuthURL = "https://www.seedr.cc/api/device/authorize"
@@ -168,6 +169,93 @@ func (c *Client) apiGetRetry(params url.Values, result interface{}, retry bool) 
 			}
 			return c.apiGetRetry(params, result, false)
 		}
+	}
+
+	if err := json.Unmarshal(body, result); err != nil {
+		return fmt.Errorf("decoding response: %w (body: %s)", err, string(body))
+	}
+	return nil
+}
+
+// restPost sends a Bearer-authenticated POST to the REST API, refreshing the
+// token once on a 401.
+func (c *Client) restPost(path string, form url.Values, result interface{}) error {
+	return c.restPostRetry(path, form, result, true)
+}
+
+func (c *Client) restPostRetry(path string, form url.Values, result interface{}, retry bool) error {
+	req, err := http.NewRequest("POST", RestURL+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("building request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Bearer "+c.cfg.AccessToken)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("api request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("reading response: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized && retry {
+		if err := c.RefreshToken(); err != nil {
+			return fmt.Errorf("token expired and refresh failed: %w", err)
+		}
+		return c.restPostRetry(path, form, result, false)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("api error %d: %s", resp.StatusCode, string(body))
+	}
+
+	if err := json.Unmarshal(body, result); err != nil {
+		return fmt.Errorf("decoding response: %w (body: %s)", err, string(body))
+	}
+	return nil
+}
+
+// restJSON sends a JSON-bodied request to the REST API, refreshing the token
+// once on a 401. Some routes (folder download/archive) read parameters from a
+// JSON body even on GET.
+func (c *Client) restJSON(method, path string, payload interface{}, result interface{}) error {
+	return c.restJSONRetry(method, path, payload, result, true)
+}
+
+func (c *Client) restJSONRetry(method, path string, payload interface{}, result interface{}, retry bool) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encoding request: %w", err)
+	}
+	req, err := http.NewRequest(method, RestURL+path, strings.NewReader(string(data)))
+	if err != nil {
+		return fmt.Errorf("building request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+c.cfg.AccessToken)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("api request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("reading response: %w", err)
+	}
+
+	if resp.StatusCode == http.StatusUnauthorized && retry {
+		if err := c.RefreshToken(); err != nil {
+			return fmt.Errorf("token expired and refresh failed: %w", err)
+		}
+		return c.restJSONRetry(method, path, payload, result, false)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("api error %d: %s", resp.StatusCode, string(body))
 	}
 
 	if err := json.Unmarshal(body, result); err != nil {

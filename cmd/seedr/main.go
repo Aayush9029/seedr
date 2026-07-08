@@ -17,7 +17,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = "0.3.0"
+var version = "dev"
 
 // ── CLI colors ──
 
@@ -497,7 +497,7 @@ func statusCmd() *cobra.Command {
 			}
 
 			plan := "Free"
-			if mb.IsPremium != 0 {
+			if bool(mb.IsPremium) {
 				plan = "Premium"
 			}
 			if settings.Account.PackageName != "" {

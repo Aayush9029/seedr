@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // FlexFloat handles JSON values that can be either a number or a string.
@@ -99,6 +100,7 @@ type Torrent struct {
 type AddTorrentResponse struct {
 	Result      interface{} `json:"result"`
 	Code        int         `json:"code"`
+	Success     FlexBool    `json:"success"`
 	UserTorrent int         `json:"user_torrent_id"`
 	Title       string      `json:"title"`
 	TorrentHash string      `json:"torrent_hash"`
@@ -132,7 +134,7 @@ type ArchiveResponse struct {
 	Result    interface{} `json:"result"`
 	Code      int         `json:"code"`
 	ArchiveID int         `json:"archive_id"`
-	URL       string      `json:"archive_url"`
+	URL       string      `json:"url"`
 	Error     string      `json:"error,omitempty"`
 }
 
@@ -153,11 +155,31 @@ type SettingsResponse struct {
 	Error   string         `json:"error,omitempty"`
 }
 
+// FlexBool accepts JSON booleans or numbers; the Seedr API has returned both.
+type FlexBool bool
+
+func (b *FlexBool) UnmarshalJSON(data []byte) error {
+	s := strings.TrimSpace(string(data))
+	switch s {
+	case "true":
+		*b = true
+	case "false", "null":
+		*b = false
+	default:
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return fmt.Errorf("FlexBool: cannot parse %q", s)
+		}
+		*b = n != 0
+	}
+	return nil
+}
+
 // AccountInfo contains user account details.
 type AccountInfo struct {
-	Username    string `json:"username"`
-	UserID      int    `json:"user_id"`
-	Premium     int    `json:"premium"`
+	Username    string   `json:"username"`
+	UserID      int      `json:"user_id"`
+	Premium     FlexBool `json:"premium"`
 	PackageName string `json:"package_name"`
 	Email       string `json:"email"`
 	SpaceUsed   int64  `json:"space_used"`
@@ -172,7 +194,7 @@ type MemoryBandwidthResponse struct {
 	BandwidthMax  int64       `json:"bandwidth_max"`
 	SpaceUsed     int64       `json:"space_used"`
 	SpaceMax      int64       `json:"space_max"`
-	IsPremium     int         `json:"is_premium"`
+	IsPremium     FlexBool    `json:"is_premium"`
 	Error         string      `json:"error,omitempty"`
 }
 

@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 )
 
 // ListContents lists the contents of a folder (default root "0").
@@ -21,19 +22,22 @@ func (c *Client) ListContents(folderID string) (*FolderContents, error) {
 	return &result, nil
 }
 
-// AddTorrent adds a magnet link or torrent URL.
+// AddTorrent adds a magnet link or torrent URL via the REST API.
+// The legacy oauth_test add_torrent func now returns 404.
 func (c *Client) AddTorrent(magnetOrURL string, folderID string) (*AddTorrentResponse, error) {
-	if folderID == "" {
-		folderID = "-1"
-	}
 	form := url.Values{
-		"func":            {"add_torrent"},
-		"torrent_magnet":  {magnetOrURL},
-		"folder_id":       {folderID},
+		"magnet": {magnetOrURL},
+	}
+	// The REST endpoint 404s on the legacy "-1" root sentinel; omit for root.
+	if folderID != "" && folderID != "-1" {
+		form.Set("folder_id", folderID)
 	}
 	var result AddTorrentResponse
-	if err := c.apiPost(form, &result); err != nil {
+	if err := c.restPost("/torrent/magnet", form, &result); err != nil {
 		return nil, err
+	}
+	if result.Error == "" && !bool(result.Success) && result.UserTorrent == 0 {
+		return nil, fmt.Errorf("add_torrent failed: unexpected response from seedr")
 	}
 	return &result, nil
 }
@@ -64,15 +68,24 @@ func (c *Client) FetchFile(folderFileID string) (*FetchFileResponse, error) {
 	return &result, nil
 }
 
-// CreateArchive creates a zip archive for a folder.
+// CreateArchive requests a zip download URL for a folder via the REST API.
+// The legacy create_empty_archive func was removed.
 func (c *Client) CreateArchive(folderID string) (*ArchiveResponse, error) {
-	form := url.Values{
-		"func":      {"create_empty_archive"},
-		"folder_id": {folderID},
+	id, err := strconv.Atoi(folderID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid folder ID %q", folderID)
+	}
+	payload := map[string]interface{}{
+		"archive_arr": []map[string]interface{}{
+			{"type": "folder", "id": id},
+		},
 	}
 	var result ArchiveResponse
-	if err := c.apiPost(form, &result); err != nil {
+	if err := c.restJSON("GET", fmt.Sprintf("/folder/%d/download", id), payload, &result); err != nil {
 		return nil, err
+	}
+	if result.Error == "" && result.URL == "" {
+		return nil, fmt.Errorf("archive failed: no URL in response")
 	}
 	return &result, nil
 }
