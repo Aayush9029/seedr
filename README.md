@@ -4,6 +4,8 @@
   # seedr
 
   CLI and TUI for [seedr.cc](https://www.seedr.cc) — add torrents, watch progress, and download from the terminal.
+
+  <img src="assets/demo.gif" alt="seedr demo" width="800">
 </div>
 
 ## Install
